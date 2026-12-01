@@ -43,6 +43,7 @@
     "src/core/io/v1.ts",
     "src/core/io/validate.ts",
     "src/core/storage/types.ts",
+    "src/core/routes/**/*.ts",
     "src/core/sync/**/*.ts",
     "tests/mobile*.test.ts"
   ]

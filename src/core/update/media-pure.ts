@@ -1,4 +1,6 @@
 import upMapBuiltin from "../data/up-map.json" with { type: "json" };
+import { buildRawRepoCandidates, DEFAULT_MEDIA_REF, fetchWithMirrorFallback, type RepoRef } from "./mirrors-pure.js";
+import type { MediaCheckResult, UpdateSettings } from "./types.js";
 
 export const MEDIA_OVERRIDE_DIR = "media-override";
 export const MEDIA_MANIFEST_REL = "manifest.json";
@@ -307,6 +309,22 @@ export function buildDeltaManifestDoc(
   };
 }
 
+export function inferManifestFromAssetPaths(relPaths: string[]): RawManifestDoc {
+  const doc = normalizeRawManifestDoc(null);
+  for (const rel of relPaths) {
+    if (!SAFE_CATEGORY_REL_RE.test(rel)) continue;
+    const [cat, fileName] = rel.split("/") as [string, string];
+    const stem = stripWebpExt(fileName);
+    if (cat === "chars") doc.chars.push(stem);
+    else if (cat === "weapons") doc.weapons.push(stem);
+    else if (cat === "boxes") doc.boxes.push(stem);
+    else if (cat === "currency") doc.currency.push(stem);
+    else if (cat === "avatars") doc.avatars.push({ id: stem, file: stem });
+    else if (cat === "banners") doc.banners[stem] = `${stem}.webp`;
+  }
+  return doc;
+}
+
 export function extractMediaRelFromZipName(name: string): string | null {
   const clean = name.replace(/^\.?\//, "");
   for (const prefix of ["src/web/public/media/", "dist-web/media/", "dist-mobile/media/", "media/"]) {
@@ -317,4 +335,62 @@ export function extractMediaRelFromZipName(name: string): string | null {
   }
   if (SAFE_CATEGORY_REL_RE.test(clean)) return clean;
   return null;
+}
+
+/** 零 Node 依赖的远端媒体与 UP 规则检查（供桌面与移动端共用）。 */
+export async function runMediaCheckCore(opts: {
+  settings: Pick<UpdateSettings, "mirror" | "customMirror">;
+  ref?: string;
+  repo?: RepoRef;
+  fetch?: typeof globalThis.fetch;
+  localManifest: RawManifestDoc;
+  hasLocalAsset: (rel: string) => boolean;
+  userUpOverride?: Record<string, { up6Ids?: string[] }>;
+  remoteUpOverride?: Record<string, { up6Ids?: string[] }>;
+}): Promise<MediaCheckResult> {
+  const ref = opts.ref?.trim() || DEFAULT_MEDIA_REF;
+  const manifestCandidates = buildRawRepoCandidates(
+    "src/web/public/media/manifest.json",
+    ref,
+    opts.settings,
+    opts.repo,
+  );
+  const { candidate, response } = await fetchWithMirrorFallback(manifestCandidates, {
+    fetch: opts.fetch,
+    timeoutMs: 10_000,
+    accept: "application/json, text/plain, */*",
+  });
+
+  const remoteDoc = normalizeRawManifestDoc((await response.json()) as unknown);
+  const remoteAssets = collectManifestAssetPaths(remoteDoc);
+  const localAssets = collectManifestAssetPaths(opts.localManifest).filter((rel) => opts.hasLocalAsset(rel));
+  const missingAssets = remoteAssets.filter((rel) => !opts.hasLocalAsset(rel));
+
+  // 顺带比对远端 up-map.json 是否有新增或修订卡池 UP
+  let newUpPools: string[] = [];
+  try {
+    const upCandidates = buildRawRepoCandidates("src/core/data/up-map.json", ref, opts.settings, opts.repo);
+    const { response: upRes } = await fetchWithMirrorFallback(upCandidates, {
+      fetch: opts.fetch,
+      timeoutMs: 8_000,
+      accept: "application/json, */*",
+    });
+    const remoteUp = sanitizeRemoteUpMap(await upRes.json());
+    newUpPools = diffRemoteUpPools(remoteUp, opts.userUpOverride, opts.remoteUpOverride);
+  } catch {
+    // 忽略次要 up-map 检测异常，不阻断媒体检测
+  }
+
+  return {
+    mirrorUsed: candidate.label,
+    remoteRef: ref,
+    remoteManifestVersion: remoteDoc.version,
+    remoteAssetCount: remoteAssets.length,
+    localAssetCount: localAssets.length,
+    missingAssets,
+    newUpPools,
+    upAlreadySynced: newUpPools.length === 0,
+    alreadyUpToDate: missingAssets.length === 0 && newUpPools.length === 0,
+    checkedAt: Date.now(),
+  };
 }

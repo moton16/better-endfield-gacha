@@ -3,10 +3,10 @@ import path from "node:path";
 import { loadUpMapLayers } from "../analysis/up.js";
 import {
   buildDeltaManifestDoc,
-  cleanMediaStem as cleanStem,
   collectManifestAssetPaths,
   diffRemoteUpPools,
   extractMediaRelFromZipName,
+  inferManifestFromAssetPaths,
   isValidWebpBytes,
   MAX_TOTAL_PACK_BYTES,
   MEDIA_MANIFEST_REL as MANIFEST_REL,
@@ -14,10 +14,9 @@ import {
   mergeRawManifestDocs,
   normalizeRawManifestDoc,
   REMOTE_UP_REL,
+  runMediaCheckCore,
   SAFE_CATEGORY_REL_RE,
   sanitizeRemoteUpMap,
-  stripWebpExt as stripWebp,
-  type RawAvatarItem,
   type RawManifestDoc,
 } from "./media-pure.js";
 import { buildRawRepoCandidates, DEFAULT_MEDIA_REF, fetchWithMirrorFallback } from "./mirrors.js";
@@ -110,52 +109,16 @@ export async function checkMediaUpdates(opts: {
   ref?: string;
   fetch?: typeof globalThis.fetch;
 }): Promise<MediaCheckResult> {
-  const ref = opts.ref?.trim() || DEFAULT_MEDIA_REF;
-  const manifestCandidates = buildRawRepoCandidates("src/web/public/media/manifest.json", ref, opts.settings);
-  const { candidate, response } = await fetchWithMirrorFallback(manifestCandidates, {
+  const { userOverride, remoteOverride } = loadUpMapLayers(opts.dataDir);
+  return runMediaCheckCore({
+    settings: opts.settings,
+    ref: opts.ref,
     fetch: opts.fetch,
-    timeoutMs: 10_000,
-    accept: "application/json, text/plain, */*",
+    localManifest: readMergedManifest(opts.webDir, opts.dataDir),
+    hasLocalAsset: (rel) => hasLocalMediaAsset(opts.webDir, opts.dataDir, rel),
+    userUpOverride: userOverride,
+    remoteUpOverride: remoteOverride,
   });
-
-  const remoteRaw = (await response.json()) as unknown;
-  const remoteDoc = normalizeRawManifestDoc(remoteRaw);
-  const remoteAssets = collectManifestAssetPaths(remoteDoc);
-
-  const localDoc = readMergedManifest(opts.webDir, opts.dataDir);
-  const localAssets = collectManifestAssetPaths(localDoc).filter((rel) =>
-    hasLocalMediaAsset(opts.webDir, opts.dataDir, rel),
-  );
-
-  const missingAssets = remoteAssets.filter((rel) => !hasLocalMediaAsset(opts.webDir, opts.dataDir, rel));
-
-  // 顺带比对远端 up-map.json 是否有新增或修订卡池 UP
-  let newUpPools: string[] = [];
-  try {
-    const upCandidates = buildRawRepoCandidates("src/core/data/up-map.json", ref, opts.settings);
-    const { response: upRes } = await fetchWithMirrorFallback(upCandidates, {
-      fetch: opts.fetch,
-      timeoutMs: 8_000,
-      accept: "application/json, */*",
-    });
-    const remoteUp = sanitizeRemoteUpMap(await upRes.json());
-    newUpPools = diffNewUpPools(remoteUp, opts.dataDir);
-  } catch {
-    // 忽略次要 up-map 检测异常，不阻断媒体检测
-  }
-
-  return {
-    mirrorUsed: candidate.label,
-    remoteRef: ref,
-    remoteManifestVersion: remoteDoc.version,
-    remoteAssetCount: remoteAssets.length,
-    localAssetCount: localAssets.length,
-    missingAssets,
-    newUpPools,
-    upAlreadySynced: newUpPools.length === 0,
-    alreadyUpToDate: missingAssets.length === 0 && newUpPools.length === 0,
-    checkedAt: Date.now(),
-  };
 }
 
 export async function syncMediaUpdates(opts: {
@@ -293,7 +256,6 @@ export function importOfflineMediaPack(opts: {
   const overrideRoot = mediaOverrideDir(opts.dataDir);
   const addedAssets: string[] = [];
   const failed: Array<{ path: string; reason: string }> = [];
-  const inferredDoc = normalizeRawManifestDoc(null);
   let explicitManifest: RawManifestDoc | null = null;
   let updatedUpPools: string[] = [];
 
@@ -328,14 +290,6 @@ export function importOfflineMediaPack(opts: {
     try {
       writeValidatedMediaFile(overrideRoot, mediaRel, entry.data);
       addedAssets.push(mediaRel);
-      const [cat, fileName] = mediaRel.split("/") as [string, string];
-      const stem = stripWebp(fileName);
-      if (cat === "chars") inferredDoc.chars.push(stem);
-      else if (cat === "weapons") inferredDoc.weapons.push(stem);
-      else if (cat === "boxes") inferredDoc.boxes.push(stem);
-      else if (cat === "currency") inferredDoc.currency.push(stem);
-      else if (cat === "avatars") inferredDoc.avatars.push({ id: stem, file: stem });
-      else if (cat === "banners") inferredDoc.banners[stem] = `${stem}.webp`;
     } catch (e) {
       failed.push({ path: mediaRel, reason: e instanceof Error ? e.message : String(e) });
     }
@@ -346,7 +300,7 @@ export function importOfflineMediaPack(opts: {
   }
 
   const existingOverride = readJsonIfExists(path.join(overrideRoot, MANIFEST_REL));
-  let mergedDoc = mergeRawManifestDocs(existingOverride, inferredDoc);
+  let mergedDoc = mergeRawManifestDocs(existingOverride, inferManifestFromAssetPaths(addedAssets));
   if (explicitManifest) mergedDoc = mergeRawManifestDocs(mergedDoc, explicitManifest);
 
   const cleanDelta = buildDeltaManifest(mergedDoc, opts.webDir, opts.dataDir);
