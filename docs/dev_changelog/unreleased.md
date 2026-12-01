@@ -11,4 +11,12 @@
 
 ## [Unreleased]
 
-> 当前暂无待发版条目；下一版本新开发变更请在下方追加。
+### [fix-anon-avatar] — 修正匿名模式女管理员默认头像资源路径
+> `moton16,2026-12-01,Antigravity,Gemini 4 Hydrogen (High)`
+>
+> **涵盖提交**：`ab8d870`（`fix(web): use chr_0003_endminf portrait for anonymous avatar`）
+>
+> **代码改动概况**：
+> - `src/web/lib/media.ts`：将 `ANON_AVATAR_KEY` 从工作证道具图 `media/avatars/item_chr_0003_endminf.webp` 修正为干员头像 `media/chars/chr_0003_endminf.webp`。
+> - `tests/web-ui.test.tsx`、`docs/DEVELOPER.md`：同步更新匿名头像夹具路径及 §4 文档现态。
+> - **验证**：`pnpm typecheck`、`pnpm build`、`pnpm mobile:build` 通过，`tests/web-ui.test.tsx`（13/13）与 `tests/web-build.test.ts`（1/1）通过。
