@@ -245,7 +245,7 @@ class MainActivity : AppCompatActivity() {
                             deliverOk(reqId, res)
                         }
                         "downloadAndStageApk" -> {
-                            val ua = "better-endfield-gacha-android/0.1.1"
+                            val ua = "better-endfield-gacha-android/0.1.2"
                             val res = updateManager.downloadAndStageApk(httpClient, ua, payload)
                             deliverOk(reqId, res)
                         }
@@ -339,7 +339,7 @@ class MainActivity : AppCompatActivity() {
         val req = Request.Builder()
             .url(urlStr)
             .get()
-            .header("User-Agent", "better-endfield-gacha-android/0.1.1")
+            .header("User-Agent", "better-endfield-gacha-android/0.1.2")
             .build()
         httpClient.newCall(req).execute().use { res ->
             val raw = res.body?.bytes() ?: ByteArray(0)

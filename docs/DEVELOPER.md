@@ -49,7 +49,7 @@
 │   ├── server/              # 本地 127.0.0.1 HTTP API + 静态托管 + web-dir 解析 + 任务管理 + 窗口启动
 │   ├── web/                 # Preact + Vite 桌面端前端（public/media/manifest.json、lib/media.ts、lib/platform.ts 等）
 │   └── mobile/              # 移动端路线 B 隔离底座（MobileStore / MobileVault / 应用内路由 / Android 原生桥接 / vite.mobile.config.ts -> dist-mobile/）
-├── android/                 # 纯 Kotlin Android WebView 轻壳（WebViewAssetLoader / OkHttp / EncryptedSharedPreferences / 通行证 WebView 登录，versionName 0.1.1）
+├── android/                 # 纯 Kotlin Android WebView 轻壳（WebViewAssetLoader / OkHttp / EncryptedSharedPreferences / 通行证 WebView 登录，versionName 0.1.2）
 ├── src-tauri/               # Tauri v2 Windows 桌面轻壳（guards/webview2/sidecar/lib/main + NSIS 配置与图标）
 ├── scripts/
 │   ├── pack.ps1             # Windows CLI 免安装便携 zip 构建、Node SHA256 校验与真机解压冒烟
@@ -146,7 +146,7 @@ pnpm web:dev                                    # 启动 Vite 前端开发服务
 
 - **Rust 桌面壳测试**：日常修改 `src-tauri/` 仅执行 `cargo check --all-targets` 或 `cargo test <单测名>`；全量 `cargo test`（覆盖 `%TEMP%`/只读目录守卫、`#k=` 内存解析与脱敏、`on_navigation` 白名单、WebView2 注册表版本校验）仅在正式发版时运行。
 - **构建预算与零外链**：`tests/web-build.test.ts` 拆分校验构建体积——除 `media/` 外的代码与字体 `< 200 KB`，`media/` 静态媒体资源 `< 10 MB`，且 HTML/CSS/JSON 零外链 HTTP URL（`manifest.json` 同步产出至 `dist-web/media/manifest.json`）。
-- **版本守卫**：开发与候选阶段使用 `-dev` / `-rc.*` 预发布后缀；设 `BEG_RELEASE=1` 时 `tests/version-guard.test.ts` 会拦截预发布后缀并校验 `package.json`、`src/version.ts`、`README.md` 徽章与 `CHANGELOG.md` 顶部条目严格一致（当前正式版 `0.1.1`）。
+- **版本守卫**：开发与候选阶段使用 `-dev` / `-rc.*` 预发布后缀；设 `BEG_RELEASE=1` 时 `tests/version-guard.test.ts` 会拦截预发布后缀并校验 `package.json`、`src/version.ts`、`README.md` 徽章与 `CHANGELOG.md` 顶部条目严格一致（当前正式版 `0.1.2`）。
 - **测试隔离**：测试一律使用 `:memory:` 或 `os.tmpdir()` 与合成夹具（`tests/helpers/`、`tests/fixtures/`），**禁止**读写真实 `%LOCALAPPDATA%` 或真实 token；打包缓存与冒烟临时目录一律放在仓库同盘 `release/` 下，禁止写 `C:\` 或系统 `$env:TEMP`。
 - **许可证与版权边界**：MIT 致谢登记在 `NOTICE.md`，运行期依赖清单由 `pnpm licenses list --prod --json` 生成至 `THIRD_PARTY.md`；`mon3tr-dev/endprotocol` 为 **AGPL-3.0，仅参考公开协议描述，严禁拷贝代码**；`NOTICE.md` 明确声明 **MIT 仅适用项目源码，置于 `src/web/public/media/` 与 `dist-web/media/` 的游戏衍生美术资产版权归鹰角网络所有、不适用 MIT 许可**。
 - **模块化分批提交（多 commit 规范）**：按功能模块/架构层（如 `core` → `server/mobile` → `android` → `web` → `docs`）拆分为独立、可编译通过的原子 commit，每完成一个模块立即局部校验并顺手提交；**严禁**将跨多层、数十个文件的改动堆叠成单个巨型 commit。
