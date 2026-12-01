@@ -2,7 +2,9 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { analyzeAccount, type AnalysisRange } from "../core/analysis/index.js";
+import type { SecretCrypto } from "../core/auth/dpapi.js";
 import type { DiscoverOptions } from "../core/cache/locations.js";
+import { ApiRouteError } from "../core/routes/types.js";
 import { GachaStore } from "../core/storage/store.js";
 import type { RuntimeEnvInfo } from "../core/update/types.js";
 import { VERSION } from "../version.js";
@@ -23,6 +25,8 @@ export interface AppDeps {
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   cacheDiscover?: DiscoverOptions;
+  /** 注入以便测试：默认使用系统 DPAPI 加解密通行证 Vault */
+  vaultCrypto?: SecretCrypto;
   /** 注入以便测试：默认在系统文件管理器中打开目录 */
   openFolder?: (dir: string) => void;
   /** 注入以便测试：默认在系统浏览器打开 HTTPS Release 页面 */
@@ -56,6 +60,7 @@ export function createApp(o: AppOptions) {
     fetch: o.deps?.fetch,
     sleep: o.deps?.sleep,
     cacheDiscover: o.deps?.cacheDiscover,
+    vaultCrypto: o.deps?.vaultCrypto,
     openFolder: o.deps?.openFolder,
     openExternal: o.deps?.openExternal,
     spawnDetached: o.deps?.spawnDetached,
@@ -136,7 +141,7 @@ export function createApp(o: AppOptions) {
         res.end();
         return;
       }
-      if (e instanceof HttpError) {
+      if (e instanceof HttpError || e instanceof ApiRouteError) {
         sendJson(res, e.status, { error: e.code, message: e.message });
       } else {
         sendJson(res, 500, { error: "internal", message: "服务器内部错误" });

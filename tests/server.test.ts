@@ -9,6 +9,7 @@ import { COMMANDS } from "../src/cli/commands/index.js";
 import { makeContext } from "../src/cli/context.js";
 import { maskKey as cliMaskKey } from "../src/cli/util.js";
 import type { AccountAnalysis } from "../src/core/analysis/types.js";
+import type { SecretCrypto } from "../src/core/auth/dpapi.js";
 import { parseHyTokenInput } from "../src/core/auth/passport.js";
 import { Vault } from "../src/core/auth/vault.js";
 import { maskKey as coreMaskKey } from "../src/core/mask.js";
@@ -32,6 +33,11 @@ import { createFakePassport } from "./helpers/fake-passport.js";
 const tempDirs: string[] = [];
 const cleanups: Array<() => Promise<void> | void> = [];
 const trackedStores = new Set<GachaStore>();
+
+const testVaultCrypto: SecretCrypto = {
+  encrypt: (plain) => `SYNTH_ENC:${Buffer.from(plain, "utf8").toString("base64")}`,
+  decrypt: (cipher) => Buffer.from(cipher.slice("SYNTH_ENC:".length), "base64").toString("utf8"),
+};
 
 function mkTempDir(prefix = "beg-w3-test-"): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -128,6 +134,7 @@ function createMemoryApp(opts: Parameters<typeof createApp>[0] extends infer T ?
     key: opts.key,
     deps: {
       store,
+      vaultCrypto: testVaultCrypto,
       ...opts.deps,
     },
   });
@@ -736,7 +743,7 @@ describe("W3 local HTTP server", () => {
     expect(vaultList).toHaveLength(1);
     expect(vaultList[0]?.id).toBe(inspectJson.vaultId);
     expect(vaultList[0]?.label).toBe("bilibili服 · 1角色");
-    expect(new Vault(dataDir).list()[0]?.label).toBe("bilibili服 · 1角色");
+    expect(new Vault(dataDir, testVaultCrypto).list()[0]?.label).toBe("bilibili服 · 1角色");
 
     // 触发 passport 模式同步
     const syncRes = await fetch(`${base}/api/sync`, {
@@ -1163,7 +1170,7 @@ describe("W3 local HTTP server", () => {
     // Vault 已加密保存且包含语义 label，磁盘不含明文 hytoken
     const vaultRaw = fs.readFileSync(path.join(dataDir, "vault.json"), "utf8");
     expect(vaultRaw).not.toContain(qrHy);
-    const vault = new Vault(dataDir);
+    const vault = new Vault(dataDir, testVaultCrypto);
     expect(vault.load(expectedVaultId)).toEqual({ provider: "hypergryph", token: qrHy });
 
     const vaultListRes = await fetch(`${base}/api/passport/vault`, { headers: { "X-BEG-Key": app.key } });
