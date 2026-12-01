@@ -695,4 +695,199 @@ describe("MobileStore parity & MobileRouter Route-B flow", () => {
     await transport(`/api/accounts/${encodeURIComponent(acc.accountKey)}`, { method: "DELETE" });
     expect(store.getPrefs().lastAccountKey).toBe("");
   });
+
+  it("enforces converged validation and merge-restore parity across records, import, passport/qr, and backup/restore", async () => {
+    const store = new MobileStore();
+    const acc: AccountRow = {
+      accountKey: "cn_2_CONV_UID_CONV_ROLE",
+      region: "cn",
+      channelMasterId: "2",
+      bindingUid: "CONV_UID",
+      roleId: "CONV_ROLE",
+      nickname: "收敛测试",
+      serverId: "1",
+      serverName: "China",
+      channelName: "bilibili服",
+      source: "passport",
+      updatedAt: 1760000000000,
+    };
+    store.upsertAccount(acc);
+    store.upsertPool({
+      poolId: "special_1_0_1",
+      gachaType: "char",
+      poolName: "熔火灼痕",
+      poolType: "E_CharacterGachaPoolType_Special",
+      up6Ids: ["chr_0016_laevat"],
+      versionNum: "1.0",
+    });
+    store.insertRecords(acc.accountKey, [
+      {
+        type: "char",
+        feed: "char:E_CharacterGachaPoolType_Special",
+        poolType: "E_CharacterGachaPoolType_Special",
+        poolId: "special_1_0_1",
+        poolName: "熔火灼痕",
+        itemId: "chr_0016_laevat",
+        itemName: "莱万汀",
+        itemSubType: "",
+        rarity: 6,
+        isFree: false,
+        isNew: true,
+        gachaTs: "1770000100932",
+        seqId: "501",
+        kind: "draw",
+      },
+      {
+        type: "char",
+        feed: "char:E_CharacterGachaPoolType_Special",
+        poolType: "E_CharacterGachaPoolType_Special",
+        poolId: "special_1_0_1",
+        poolName: "熔火灼痕",
+        itemId: "chr_0004_pelica",
+        itemName: "佩丽卡",
+        itemSubType: "",
+        rarity: 4,
+        isFree: false,
+        isNew: false,
+        gachaTs: "1770000150000",
+        seqId: "502",
+        kind: "draw",
+      },
+    ]);
+    store.setAccountAvatar(acc.accountKey, "media/avatars/preset_1.webp");
+    store.replaceRerunCounts(acc.accountKey, "char", [
+      { poolId: "special_rerun_1", poolName: "复刻测试", totalPullCount: 30 },
+    ]);
+
+    const transport = createMobileTransport({
+      store,
+      vault: new MobileVault(),
+      fetch: async (input) => {
+        const u = String(input);
+        if (u.includes("/general/v1/gen_scan/login")) {
+          return new Response(
+            JSON.stringify({ status: 0, data: { scanId: "SCAN-MOB-1", scanUrl: "hypergryph://scan_login?scanId=SCAN-MOB-1" } }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    // 1. records 严格参数校验返回 400
+    const accPath = `/api/accounts/${encodeURIComponent(acc.accountKey)}/records`;
+    for (const q of ["limit=0", "limit=-5", "limit=abc", "limit=1.5", "offset=-1", "offset=1.5", "order=random", "type=bad"]) {
+      await expect(transport(`${accPath}?${q}`, { method: "GET" })).rejects.toMatchObject({
+        status: 400,
+        code: "bad_request",
+      });
+    }
+    const paged = (await transport(`${accPath}?limit=1&offset=0&order=desc`, { method: "GET" })) as {
+      total: number;
+      items: GachaRecord[];
+    };
+    expect(paged.total).toBe(2);
+    expect(paged.items.map((r) => r.seqId)).toEqual(["502"]);
+
+    // 2. import poolMap 校验 + 离愁轩 createdAccount 与 truncatedMsDuplicates 警告
+    const lcxPayload = JSON.stringify({
+      code: 0,
+      data: {
+        uid: "SYNTH_LCX_MOB",
+        export_timestamp: 1775000000,
+        total: 2,
+        list: [
+          { seqId: "501", gachaTs: 1770000100, rarity: 6, poolName: "熔火灼痕", isFree: false, charName: "莱万汀" },
+          { seqId: "503", gachaTs: 1770000200, rarity: 4, poolName: "基础寻访", isFree: false, charName: "佩丽卡" },
+        ],
+      },
+    });
+
+    await expect(
+      transport("/api/import", {
+        method: "POST",
+        body: { text: lcxPayload, account: acc.accountKey, poolMap: ["bad"], apply: false },
+      }),
+    ).rejects.toMatchObject({ status: 400, code: "bad_pool_map" });
+
+    await expect(
+      transport("/api/import", {
+        method: "POST",
+        body: { text: lcxPayload, account: acc.accountKey, poolMap: { badPool: { feed: "x" } }, apply: false },
+      }),
+    ).rejects.toMatchObject({ status: 400, code: "bad_pool_map" });
+
+    const lcxDupRes = (await transport("/api/import", {
+      method: "POST",
+      body: { text: lcxPayload, account: acc.accountKey, apply: false },
+    })) as ImportResponse;
+    expect(lcxDupRes.createdAccount).toBe(false);
+    expect(lcxDupRes.plans[0]).toMatchObject({ added: 1, duplicates: 1, conflicts: 0 });
+    expect(lcxDupRes.warnings.some((w) => w.includes("截断为 000"))).toBe(true);
+
+    const lcxCreateRes = (await transport("/api/import", {
+      method: "POST",
+      body: { text: lcxPayload, createAccount: true, apply: false },
+    })) as ImportResponse;
+    expect(lcxCreateRes.createdAccount).toBe(true);
+    expect(lcxCreateRes.warnings[0]).toContain("新建独立账号");
+
+    // 3. passport/qr 非布尔 save 返回 400
+    await expect(
+      transport("/api/passport/qr", { method: "POST", body: { save: "false" } }),
+    ).rejects.toMatchObject({ status: 400, code: "bad_request" });
+    await expect(
+      transport("/api/passport/qr", { method: "POST", body: { save: 1 } }),
+    ).rejects.toMatchObject({ status: 400, code: "bad_request" });
+    const qrOk = (await transport("/api/passport/qr", { method: "POST", body: { save: false } })) as {
+      scanId: string;
+    };
+    expect(qrOk.scanId).toBe("SCAN-MOB-1");
+
+    // 4. backup/restore 恢复 accounts/records/pools/avatars/rerunCounts 及校验
+    await expect(transport("/api/backup/restore", { method: "POST", body: {} })).rejects.toMatchObject({
+      status: 400,
+      code: "bad_request",
+    });
+    await expect(transport("/api/backup/restore", { method: "POST", body: { file: "missing.json" } })).rejects.toMatchObject({
+      status: 400,
+      code: "bad_backup",
+    });
+
+    const bak = (await transport("/api/backup", { method: "POST", body: {} })) as { file: string };
+    await transport(`/api/accounts/${encodeURIComponent(acc.accountKey)}`, { method: "DELETE" });
+    expect(store.listAccounts()).toHaveLength(0);
+    expect(store.getAccountAvatar(acc.accountKey)).toBe("");
+    expect(store.getRerunCounts(acc.accountKey, "char")).toHaveLength(0);
+
+    const dryRestore = (await transport("/api/backup/restore", {
+      method: "POST",
+      body: { file: bak.file, apply: false },
+    })) as ImportResponse;
+    expect(dryRestore.applied).toBe(false);
+    expect(dryRestore.plans[0]?.added).toBe(2);
+    expect(store.listAccounts()).toHaveLength(0);
+
+    const appliedRestore = (await transport("/api/backup/restore", {
+      method: "POST",
+      body: { file: bak.file, apply: true },
+    })) as ImportResponse;
+    expect(appliedRestore.applied).toBe(true);
+    expect(appliedRestore.backup).toBeTruthy();
+    expect(store.listAccounts()).toHaveLength(1);
+    expect(store.getRecords(acc.accountKey)).toHaveLength(2);
+    expect(store.getPool("special_1_0_1")?.poolName).toBe("熔火灼痕");
+    expect(store.getAccountAvatar(acc.accountKey)).toBe("media/avatars/preset_1.webp");
+    expect(store.getRerunCounts(acc.accountKey, "char")).toEqual([
+      { poolId: "special_rerun_1", poolName: "复刻测试", totalPullCount: 30 },
+    ]);
+
+    // 5. 静态守护：src/core/routes/ 严禁引入任何 node:* 内置模块
+    const routesDir = path.resolve("src/core/routes");
+    for (const ent of fs.readdirSync(routesDir, { withFileTypes: true })) {
+      if (!ent.isFile() || !ent.name.endsWith(".ts")) continue;
+      const code = fs.readFileSync(path.join(routesDir, ent.name), "utf8");
+      expect(code).not.toMatch(/from\s+["']node:/);
+    }
+  });
 });
