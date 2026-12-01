@@ -7,9 +7,11 @@ dist-mobile/
 coverage/
 release/
 
-# Docs — 默认忽略本地过程文档，仅白名单放行常驻开发者文档
+# Docs — 默认忽略本地过程文档，仅白名单放行常驻开发者文档与 README 展示图
 docs/*
 !docs/DEVELOPER.md
+!docs/assets/
+!docs/assets/**
 !docs/dev_changelog/
 !docs/dev_changelog/**
 

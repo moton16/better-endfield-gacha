@@ -12,6 +12,14 @@
 
 ---
 
+## 界面预览
+
+<p align="center">
+  <img src="docs/assets/preview-desktop.jpg" alt="Better Endfield Gacha 桌面界面预览（默认匿名模式）" width="380" />
+</p>
+
+---
+
 ## 核心特性
 
 - **双路线同步，B 服 / 官服 / 国际服都能用**：

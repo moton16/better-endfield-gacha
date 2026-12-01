@@ -20,3 +20,10 @@
 > - `src/web/lib/media.ts`：将 `ANON_AVATAR_KEY` 从工作证道具图 `media/avatars/item_chr_0003_endminf.webp` 修正为干员头像 `media/chars/chr_0003_endminf.webp`。
 > - `tests/web-ui.test.tsx`、`docs/DEVELOPER.md`：同步更新匿名头像夹具路径及 §4 文档现态。
 > - **验证**：`pnpm typecheck`、`pnpm build`、`pnpm mobile:build` 通过，`tests/web-ui.test.tsx`（13/13）与 `tests/web-build.test.ts`（1/1）通过。
+
+### [readme-preview] — 补充 README 桌面端界面预览示例图
+> `moton16,2026-12-01,Antigravity,Gemini 4 Hydrogen (High)`
+>
+> **代码改动概况**：
+> - `.gitignore`：白名单放行 `docs/assets/**`。
+> - `docs/assets/preview-desktop.jpg`、`README.md`：加入脱敏桌面界面预览图（匿名状态「管理员」）并置于「界面预览」章节。
