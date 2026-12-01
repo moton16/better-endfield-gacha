@@ -9,17 +9,21 @@ import {
   barWidth,
   deriveCostSummary,
   deriveGlobalSummary,
+  deriveUiCards,
   fmtCompactCost,
   fmtMonthDay,
   fmtRelativeTime,
   fmtShortDateRange,
   fmtStatStartDate,
   fmtTs,
+  formatAccountOptionLabel,
   groupArsenalQuota,
   maskName,
   pendingTone,
+  stableAccountNumber,
   TONE_VAR,
 } from "../src/web/lib/bar.js";
+import { planExportPages } from "../src/web/lib/share-image.js";
 
 afterEach(() => {
   cleanup();
@@ -101,9 +105,45 @@ describe("bar helpers", () => {
   });
 
   it("masks names and formats timestamps and short dates", () => {
-    expect(maskName("测试昵称", false)).toBe("***");
+    expect(maskName("测试昵称", false)).toBe("管理员");
     expect(maskName("测试昵称", true)).toBe("测试昵称");
     expect(maskName("", true)).toBe("—");
+
+    // 匿名多账号使用稳定字典序编号，绝不暴露 #hash
+    const acc1 = { accountKey: "cn_1_AAA_1", maskedKey: "cn_1_#aaaaaaaa", channelName: "官服", source: "cache", counts: { draws: 40 } };
+    const acc2 = { accountKey: "cn_2_BBB_2", maskedKey: "cn_2_#bbbbbbbb", channelName: "bilibili服", source: "passport", counts: { draws: 120 } };
+    expect(stableAccountNumber(acc2.accountKey, [acc2, acc1])).toBe(2);
+    expect(formatAccountOptionLabel(acc2, [acc2, acc1], true)).toBe("bilibili服 · 账号2（120抽）");
+    expect(formatAccountOptionLabel(acc2, [acc2], true)).toBe("bilibili服");
+    expect(formatAccountOptionLabel(acc2, [acc2], true, true)).toBe("bilibili服 · 账号1（120抽）");
+
+    // 空时间窗（groups=[] 且 global.totalDraws=0）不回退旧 overview
+    const emptyAnalysis = {
+      accountKey: "k",
+      generatedAt: 1,
+      overview: {
+        limited: { total: 99, count6: 2, offBanner: 1, upCount: 1, avgPity6: 40, avgCostPerUp: 80, badges: [], luckCounts: { ou: 0, fei: 0 } },
+        weapon: { total: 0, count6: 0, offBanner: 0, upCount: 0, avgPity6: null, avgCostPerUp: null, badges: [], luckCounts: { ou: 0, fei: 0 } },
+        standard: { total: 0, count6: 0, offBanner: 0, upCount: 0, avgPity6: null, avgCostPerUp: null, badges: [], luckCounts: { ou: 0, fei: 0 } },
+        beginner: { total: 0, count6: 0, offBanner: 0, upCount: 0, avgPity6: null, avgCostPerUp: null, badges: [], luckCounts: { ou: 0, fei: 0 } },
+      },
+      global: {
+        totalDraws: 0,
+        totalFree: 0,
+        totalNonDraw: 0,
+        total6: 0,
+        firstRecordTs: null,
+        globalBadges: [],
+        globalLuckCounts: { ou: 0, fei: 0 },
+        avgPity6: null,
+        ratingLabel: "《小有欧气》",
+        isLucky: true,
+      },
+      groups: [],
+      notes: [],
+    };
+    expect(deriveCostSummary(emptyAnalysis)).toEqual({ charCost: 0, weaponCost: 0 });
+    expect(deriveUiCards(emptyAnalysis).every((c) => c.total === 0)).toBe(true);
     expect(fmtTs("0")).toBe("—");
     expect(fmtTs("1760000000")).toMatch(/^202\d-/);
     expect(fmtTs("1760000000000")).toMatch(/^202\d-/);
@@ -322,5 +362,43 @@ describe("PoolSection", () => {
     expect(screen.getByRole("img", { name: /当前已垫 3 抽/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /看水位|看十连/ })).toBeNull();
     expect(screen.queryByLabelText(/第 \d+ 个十连/)).toBeNull();
+  });
+
+  it("plans paged export without splitting individual pools unless exceeding page capacity", () => {
+    const manyHits = Array.from({ length: 8 }, (_, i) =>
+      makeHit({ seqId: String(100 + i), itemName: `干员${i}`, pity: 10 + i }),
+    );
+    const g1 = makeGroup({ key: "g1", title: "池1", hits: manyHits });
+    const g2 = makeGroup({ key: "g2", title: "池2", hits: manyHits });
+    const g3 = makeGroup({ key: "g3", title: "池3", hits: manyHits });
+    const globalSummary = {
+      totalDraws: 150,
+      totalFree: 0,
+      totalNonDraw: 0,
+      total6: 24,
+      firstRecordTs: "1760000000000",
+      globalBadges: [],
+      globalLuckCounts: { ou: 0, fei: 0 },
+      avgPity6: 15,
+      ratingLabel: "《欧气冲天》",
+      isLucky: true,
+    };
+
+    const paged = planExportPages([g1, g2, g3], globalSummary, false, "paged");
+    expect(paged.length).toBeGreaterThanOrEqual(2);
+    // 每个小池内部不应被腰斩：每个 pool key 只出现一次
+    const keys = paged.flatMap((p) => p.slices.map((s) => s.group.key));
+    expect(keys).toEqual(["g1", "g2", "g3"]);
+    expect(paged.every((p) => !p.slices.some((s) => s.continued))).toBe(true);
+
+    // 单个超大池（40 条记录）才允许在条目间拆分
+    const hugePool = makeGroup({
+      key: "huge",
+      title: "超大池",
+      hits: Array.from({ length: 40 }, (_, i) => makeHit({ seqId: String(200 + i), itemName: `干员${i}` })),
+    });
+    const hugePaged = planExportPages([hugePool], globalSummary, true, "paged");
+    expect(hugePaged.length).toBeGreaterThanOrEqual(2);
+    expect(hugePaged[1]!.slices[0]!.continued).toBe(true);
   });
 });

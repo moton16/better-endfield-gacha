@@ -1,10 +1,11 @@
 import { useState } from "preact/hooks";
 import { api } from "../api/client.js";
 import type { AccountSummary, DeleteAccountResponse } from "../api/types.js";
-import { formatAccountSource, maskName } from "../lib/bar.js";
+import { formatAccountSource, maskName, stableAccountNumber } from "../lib/bar.js";
 
 export function DeleteAccountDialog({
   account,
+  accounts,
   privacy,
   onClose,
   onDeleted,
@@ -12,6 +13,7 @@ export function DeleteAccountDialog({
   onAuthError,
 }: {
   account: AccountSummary;
+  accounts: AccountSummary[];
   privacy: boolean;
   onClose: () => void;
   onDeleted: (res: DeleteAccountResponse) => Promise<void> | void;
@@ -69,7 +71,9 @@ export function DeleteAccountDialog({
           </div>
           <div>
             <strong>账号标识：</strong>
-            {privacy ? account.maskedKey : account.accountKey}
+            {privacy
+              ? `${account.channelName || "未知渠道"} · 账号${stableAccountNumber(account.accountKey, accounts)}`
+              : account.accountKey}
           </div>
           <div>
             <strong>本地记录：</strong>

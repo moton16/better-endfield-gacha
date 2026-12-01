@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { maskName } from "../lib/bar.js";
 import {
+  anonymousAvatarUrl,
   listAvatarPresets,
   listOperatorAvatars,
   resolveAccountAvatarUrl,
@@ -208,6 +209,7 @@ export function AvatarPickerDialog({
   const operators = listOperatorAvatars();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -219,7 +221,12 @@ export function AvatarPickerDialog({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [busy, onClose]);
 
-  const previewUrl = !privacy && currentAvatar ? resolveAccountAvatarUrl(currentAvatar) : null;
+  const rawPreviewUrl = privacy
+    ? anonymousAvatarUrl()
+    : currentAvatar
+      ? resolveAccountAvatarUrl(currentAvatar)
+      : null;
+  const previewUrl = rawPreviewUrl && rawPreviewUrl !== failedPreviewUrl ? rawPreviewUrl : null;
   const fallbackChar = privacy ? "终" : ([...nickname][0] ?? "终");
 
   async function applyAvatar(nextAvatar: string) {
@@ -278,14 +285,23 @@ export function AvatarPickerDialog({
         <div class="info-box avatar-picker-preview" data-account-key={accountKey}>
           <div class="header-avatar avatar-picker-thumb" aria-hidden="true">
             <span class="header-avatar-inner">
-              {previewUrl ? <img class="header-avatar-img" src={previewUrl} alt="" /> : fallbackChar}
+              {previewUrl ? (
+                <img
+                  class="header-avatar-img"
+                  src={previewUrl}
+                  alt=""
+                  onError={() => setFailedPreviewUrl(previewUrl)}
+                />
+              ) : (
+                fallbackChar
+              )}
             </span>
           </div>
           <div class="avatar-picker-meta">
             <div class="avatar-picker-name">{maskName(nickname, !privacy)}</div>
             <div class="muted avatar-picker-note">
               {privacy
-                ? "隐私遮罩已开启，主界面头像将保持显示「终」"
+                ? "隐私遮罩已开启，主界面头像将保持匿名展示（管理员）"
                 : currentAvatar
                   ? "当前已设置自定义头像（按当前账号独立保存）"
                   : "当前使用昵称首字默认头像"}

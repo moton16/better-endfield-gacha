@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import { DEFAULT_USER_PREFS, normalizePrefs, type UserPrefs } from "../core/prefs.js";
 import { ApiError, api, bootstrapKey, clearKey, hasApiTransport } from "./api/client.js";
 import { isMock } from "./api/mock.js";
 import type { AccountAnalysis, AccountAvatarResponse, AccountSummary, DeleteAccountResponse } from "./api/types.js";
 import { AvatarPickerDialog } from "./components/AvatarPickerDialog.js";
 import { DataDialog } from "./components/DataDialog.js";
 import { DeleteAccountDialog } from "./components/DeleteAccountDialog.js";
+import { ExportImageDialog } from "./components/ExportImageDialog.js";
 import { Header, readStoredAvatar, writeStoredAvatar } from "./components/Header.js";
 import { KeyPrompt } from "./components/KeyPrompt.js";
 import { PoolSection } from "./components/PoolSection.js";
@@ -24,18 +26,34 @@ import {
 } from "./lib/bar.js";
 
 const SHOW_FIVE_KEY = "beg.show5";
+const PRIVACY_KEY = "beg.privacy";
+const LAST_ACC_KEY = "beg.lastAccount";
 
-function readShowFivePref(): boolean {
+function readLocalPrefs(): UserPrefs {
   try {
-    return localStorage.getItem(SHOW_FIVE_KEY) === "1";
+    const rawPriv = localStorage.getItem(PRIVACY_KEY);
+    return normalizePrefs({
+      privacy: rawPriv === null ? DEFAULT_USER_PREFS.privacy : rawPriv !== "0",
+      showFiveStar: localStorage.getItem(SHOW_FIVE_KEY) === "1",
+      lastAccountKey: localStorage.getItem(LAST_ACC_KEY) ?? "",
+    });
   } catch {
-    return false;
+    return { ...DEFAULT_USER_PREFS };
   }
 }
 
-function saveShowFivePref(val: boolean): void {
+function writeLocalPrefs(patch: Partial<UserPrefs>): void {
   try {
-    localStorage.setItem(SHOW_FIVE_KEY, val ? "1" : "0");
+    if (patch.showFiveStar !== undefined) {
+      localStorage.setItem(SHOW_FIVE_KEY, patch.showFiveStar ? "1" : "0");
+    }
+    if (patch.privacy !== undefined) {
+      localStorage.setItem(PRIVACY_KEY, patch.privacy ? "1" : "0");
+    }
+    if (patch.lastAccountKey !== undefined) {
+      if (patch.lastAccountKey) localStorage.setItem(LAST_ACC_KEY, patch.lastAccountKey);
+      else localStorage.removeItem(LAST_ACC_KEY);
+    }
   } catch {
     // 忽略受限环境
   }
@@ -48,11 +66,14 @@ export function App() {
   const [accountKey, setAccountKey] = useState("");
   const [analysis, setAnalysis] = useState<AccountAnalysis | null>(null);
   const [tab, setTab] = useState<UiTab>("special");
-  const [showFiveStar, setShowFiveStar] = useState<boolean>(() => readShowFivePref());
+  const [showFiveStar, setShowFiveStar] = useState<boolean>(() => readLocalPrefs().showFiveStar);
+  const [prefsReady, setPrefsReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [keyReason, setKeyReason] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"sync" | "data" | "avatar" | "update" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<
+    "sync" | "data" | "avatar" | "update" | "delete" | "exportImage" | null
+  >(null);
   const [privacy, setPrivacy] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -66,14 +87,6 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const handleToggleFiveStar = useCallback(() => {
-    setShowFiveStar((prev) => {
-      const next = !prev;
-      saveShowFivePref(next);
-      return next;
-    });
-  }, []);
-
   const handleAuthError = useCallback((err: unknown): boolean => {
     if (err instanceof ApiError && err.status === 401) {
       clearKey();
@@ -83,6 +96,40 @@ export function App() {
     }
     return false;
   }, []);
+
+  const persistPrefs = useCallback(
+    (patch: Partial<UserPrefs>) => {
+      writeLocalPrefs(patch);
+      void api<UserPrefs>("/api/prefs", { method: "PUT", body: patch }).catch((err) => {
+        handleAuthError(err);
+      });
+    },
+    [handleAuthError],
+  );
+
+  const handleToggleFiveStar = useCallback(() => {
+    setShowFiveStar((prev) => {
+      const next = !prev;
+      persistPrefs({ showFiveStar: next });
+      return next;
+    });
+  }, [persistPrefs]);
+
+  const handleTogglePrivacy = useCallback(() => {
+    setPrivacy((prev) => {
+      const next = !prev;
+      persistPrefs({ privacy: next });
+      return next;
+    });
+  }, [persistPrefs]);
+
+  const handleAccountChange = useCallback(
+    (nextKey: string) => {
+      setAccountKey(nextKey);
+      persistPrefs({ lastAccountKey: nextKey });
+    },
+    [persistPrefs],
+  );
 
   const loadAnalysis = useCallback(
     async (key: string) => {
@@ -107,6 +154,48 @@ export function App() {
     [handleAuthError],
   );
 
+  const loadPrefsSafe = useCallback(async (): Promise<{ prefs: UserPrefs; aborted: boolean }> => {
+    try {
+      const res = await api<UserPrefs>("/api/prefs");
+      const norm = normalizePrefs(res);
+      writeLocalPrefs(norm);
+      return { prefs: norm, aborted: false };
+    } catch (err) {
+      if (handleAuthError(err)) return { prefs: readLocalPrefs(), aborted: true };
+      return { prefs: readLocalPrefs(), aborted: false };
+    }
+  }, [handleAuthError]);
+
+  const bootstrapData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [{ prefs, aborted }, list] = await Promise.all([
+        loadPrefsSafe(),
+        api<AccountSummary[]>("/api/accounts"),
+      ]);
+      if (aborted) return;
+      const sorted = [...list].sort((a, b) => b.updatedAt - a.updatedAt);
+      setPrivacy(prefs.privacy);
+      setShowFiveStar(prefs.showFiveStar);
+      setAccounts(sorted);
+      const preferred =
+        prefs.lastAccountKey && sorted.some((a) => a.accountKey === prefs.lastAccountKey)
+          ? prefs.lastAccountKey
+          : (sorted[0]?.accountKey ?? "");
+      setAccountKey(preferred);
+      setPrefsReady(true);
+      if (sorted.length === 0) {
+        setAnalysis(null);
+      }
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [handleAuthError, loadPrefsSafe]);
+
   const loadAccounts = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -116,7 +205,9 @@ export function App() {
       setAccounts(sorted);
       setAccountKey((prev) => {
         if (prev && sorted.some((a) => a.accountKey === prev)) return prev;
-        return sorted[0]?.accountKey ?? "";
+        const next = sorted[0]?.accountKey ?? "";
+        persistPrefs({ lastAccountKey: next });
+        return next;
       });
       if (sorted.length === 0) {
         setAnalysis(null);
@@ -127,7 +218,7 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  }, [handleAuthError]);
+  }, [handleAuthError, persistPrefs]);
 
   useEffect(() => {
     const key = bootstrapKey();
@@ -135,14 +226,14 @@ export function App() {
       setKeyReason("请输入启动 `beg serve` 时打印的访问密钥（或通过带 #k= 的链接打开）。");
       return;
     }
-    void loadAccounts();
-  }, [mock, caps.isMobile, loadAccounts]);
+    void bootstrapData();
+  }, [mock, caps.isMobile, bootstrapData]);
 
   useEffect(() => {
-    if (accountKey) {
+    if (prefsReady && accountKey) {
       void loadAnalysis(accountKey);
     }
-  }, [accountKey, loadAnalysis]);
+  }, [prefsReady, accountKey, loadAnalysis]);
 
   async function refreshAll() {
     await loadAccounts();
@@ -206,12 +297,13 @@ export function App() {
       <Header
         accounts={accounts}
         accountKey={accountKey}
-        onAccountChange={setAccountKey}
+        onAccountChange={handleAccountChange}
         privacy={privacy}
-        onTogglePrivacy={() => setPrivacy((p) => !p)}
+        onTogglePrivacy={handleTogglePrivacy}
         onOpenSync={() => setDialog("sync")}
         onOpenData={() => setDialog("data")}
         onOpenUpdate={caps.hasSelfUpdate ? () => setDialog("update") : undefined}
+        onOpenShareImage={analysis && currentAccount ? () => setDialog("exportImage") : undefined}
         onOpenAvatarPicker={() => setDialog("avatar")}
         onRequestDeleteAccount={() => setDialog("delete")}
         mock={mock}
@@ -280,6 +372,15 @@ export function App() {
           </section>
 
           <div class="footer-actions">
+            {currentAccount && (
+              <button
+                type="button"
+                class="footer-data-btn"
+                onClick={() => setDialog("exportImage")}
+              >
+                <span>生成长图/组图</span>
+              </button>
+            )}
             <button
               type="button"
               class="footer-data-btn"
@@ -313,7 +414,7 @@ export function App() {
           reason={keyReason}
           onSubmit={() => {
             setKeyReason(null);
-            void loadAccounts();
+            void bootstrapData();
           }}
         />
       )}
@@ -365,9 +466,23 @@ export function App() {
       {dialog === "delete" && currentAccount && (
         <DeleteAccountDialog
           account={currentAccount}
+          accounts={accounts}
           privacy={privacy}
           onClose={() => setDialog(null)}
           onDeleted={handleDeletedAccount}
+          onToast={showToast}
+          onAuthError={handleAuthError}
+        />
+      )}
+
+      {dialog === "exportImage" && currentAccount && analysis && (
+        <ExportImageDialog
+          account={currentAccount}
+          analysis={analysis}
+          tab={tab}
+          privacy={privacy}
+          showFiveStar={showFiveStar}
+          onClose={() => setDialog(null)}
           onToast={showToast}
           onAuthError={handleAuthError}
         />

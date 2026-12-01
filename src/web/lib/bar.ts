@@ -60,7 +60,7 @@ export function deriveUiCards(analysis: AccountAnalysis): UiStatCard[] {
 
   return UI_TAB_META.map((meta) => {
     const gs = analysis.groups.filter((g) => groupMatchesUiTab(g, meta.tab) && g.total > 0);
-    if (!hasGroups) {
+    if (!hasGroups && analysis.global?.totalDraws !== 0) {
       if (meta.tab === "special") {
         const ov = analysis.overview.limited;
         return { ...meta, total: ov.total, count6: ov.count6, offBanner: ov.offBanner, upCount: ov.upCount, rightLabel: "UP平均", rightValue: ov.avgCostPerUp, showMiss: true };
@@ -124,9 +124,9 @@ export function pendingTone(pending: number, max: number): Tone {
   return tone(pending, max);
 }
 
-/** 隐私遮罩：show 为 false 时统一返回 *** */
+/** 隐私遮罩：show 为 false 时统一返回「管理员」 */
 export function maskName(name: string, show: boolean): string {
-  return show ? name || "—" : "***";
+  return show ? name || "—" : "管理员";
 }
 
 function toMs(raw: string | number | null | undefined): number | null {
@@ -201,6 +201,9 @@ export interface UiCostSummary {
  * 当响应缺少 groups 时回退使用 overview（不含免费细分）。
  */
 export function deriveCostSummary(analysis: AccountAnalysis): UiCostSummary {
+  if (analysis.groups.length === 0 && analysis.global?.totalDraws === 0) {
+    return { charCost: 0, weaponCost: 0 };
+  }
   if (analysis.groups.length > 0) {
     let charPaid = 0;
     let weaponPaid = 0;
@@ -321,18 +324,35 @@ interface AccountOptionLike {
   counts: { draws: number };
 }
 
-/** 格式化账号下拉选项文本；若多角色展示标签撞车则自动附加来源与抽数以便区分 */
+/** 按 accountKey 字典序升序分配稳定 1-based 序号（不受 updatedAt 排序变化影响） */
+export function stableAccountNumber(
+  accountKey: string,
+  accounts: ReadonlyArray<{ accountKey: string }>,
+): number {
+  const ordered = [...accounts].sort((a, b) =>
+    a.accountKey < b.accountKey ? -1 : a.accountKey > b.accountKey ? 1 : 0,
+  );
+  const idx = ordered.findIndex((a) => a.accountKey === accountKey);
+  return idx >= 0 ? idx + 1 : 1;
+}
+
+/** 格式化账号下拉选项文本；匿名模式禁露哈希，改用稳定序号 */
 export function formatAccountOptionLabel(
   acc: AccountOptionLike,
   accounts: ReadonlyArray<AccountOptionLike>,
   privacy: boolean,
   alwaysShowKey = false,
 ): string {
+  const channel = acc.channelName || "未知渠道";
+  if (privacy) {
+    if (!alwaysShowKey && accounts.length <= 1) return channel;
+    const num = stableAccountNumber(acc.accountKey, accounts);
+    return `${channel} · 账号${num}（${acc.counts.draws}抽）`;
+  }
+
   const showKey = alwaysShowKey || accounts.length > 1;
-  const baseFor = (a: AccountOptionLike) => {
-    const channel = a.channelName || "未知渠道";
-    return showKey ? `${channel} · ${privacy ? a.maskedKey : a.accountKey.slice(-6)}` : channel;
-  };
+  const baseFor = (a: AccountOptionLike) =>
+    showKey ? `${a.channelName || "未知渠道"} · ${a.accountKey.slice(-6)}` : a.channelName || "未知渠道";
   const base = baseFor(acc);
   const sameBase = accounts.filter((a) => baseFor(a) === base);
   if (sameBase.length <= 1) return base;

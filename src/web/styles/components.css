@@ -211,6 +211,8 @@
 .header-micro-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 4px;
   margin-top: 4px;
 }
@@ -1535,6 +1537,7 @@
 .footer-actions {
   display: flex;
   justify-content: center;
+  gap: 8px;
   margin-top: 14px;
 }
 
@@ -1868,4 +1871,46 @@
   justify-content: space-between;
   gap: 8px;
   margin-top: 6px;
+}
+
+/* Export Image Dialog */
+.export-image-modal {
+  max-width: 500px;
+}
+
+.export-date-input {
+  width: auto;
+  flex: 1;
+  min-width: 120px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.export-preview-box {
+  max-height: 360px;
+  overflow-y: auto;
+  background: #eef0f3;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  display: grid;
+  gap: 10px;
+}
+
+.export-preview-item {
+  display: grid;
+  gap: 4px;
+}
+
+.export-preview-badge {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.export-preview-img {
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  display: block;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }

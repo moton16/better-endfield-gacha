@@ -95,11 +95,10 @@ describe("Web UI mock mode & interactions", () => {
     expect(screen.getByText("合成重构寻访一期")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "限定池" }));
 
-    // Privacy masked by default -> copy blocked with toast, then toggle to plaintext and copy
-    expect(screen.getByTestId("account-nickname").textContent).toBe("***");
-    fireEvent.click(screen.getByText(/^ID:/));
-    expect(await screen.findByText(/隐私遮罩已开启/)).toBeTruthy();
-    expect(writeText).not.toHaveBeenCalled();
+    // Privacy masked by default -> nickname="管理员", ID button hidden (micro-actions preserved), then toggle to plaintext and copy
+    expect(screen.getByTestId("account-nickname").textContent).toBe("管理员");
+    expect(screen.queryByText(/^ID:/)).toBeNull();
+    expect(screen.getByRole("button", { name: "同步" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "切换隐私遮罩" }));
     expect(screen.getByTestId("account-nickname").textContent).toBe("合成测试账号A");
@@ -802,9 +801,12 @@ describe("Web UI mock mode & interactions", () => {
     render(<App />);
     await screen.findByText("合成特许寻访二期");
 
-    // Open delete confirmation dialog and cancel -> keeps account
+    // Open delete confirmation dialog and cancel -> keeps account; anonymous mode hides #hash
     fireEvent.click(screen.getByRole("button", { name: "删除当前角色" }));
-    expect(screen.getByRole("dialog", { name: "删除当前角色" })).toBeTruthy();
+    const delDlg = screen.getByRole("dialog", { name: "删除当前角色" });
+    expect(delDlg).toBeTruthy();
+    expect(delDlg.textContent).not.toContain("#");
+    expect(within(delDlg).getByText(/账号\d/)).toBeTruthy();
     expect(screen.getByText(/官方服务器仅保留近 90 天记录/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(screen.queryByRole("dialog", { name: "删除当前角色" })).toBeNull();
@@ -924,5 +926,93 @@ describe("Web UI mock mode & interactions", () => {
     await waitFor(() => {
       expect(openPassportLogin).toHaveBeenCalledWith("hypergryph");
     });
+  });
+
+  it("shows female Endministrator avatar in anonymous mode with 终 fallback, and persists prefs across remounts", async () => {
+    setMediaManifestForTest({
+      avatars: [{ id: "item_user_avatar_chr_0003_endmin", file: "item_chr_0003_endminf" }],
+    });
+
+    const first = render(<App />);
+    await screen.findByText("合成特许寻访二期");
+
+    // Anonymous mode uses built-in female Endministrator avatar; onError falls back to "终"
+    const anonImg = first.container.querySelector(".header-avatar img.header-avatar-img") as HTMLImageElement | null;
+    expect(anonImg?.getAttribute("src")).toBe("./media/avatars/item_chr_0003_endminf.webp");
+    fireEvent.error(anonImg!);
+    expect(screen.getByRole("button", { name: "更换头像" }).textContent).toBe("终");
+
+    // Change privacy, showFiveStar, and account -> persisted via /api/prefs across remount
+    fireEvent.click(screen.getByRole("button", { name: "切换隐私遮罩" }));
+    fireEvent.click(screen.getByRole("switch", { name: "展示五星" }));
+    fireEvent.change(screen.getByLabelText("切换账号"), {
+      target: { value: "cn_1_SYNTHUID002_SYNTHROLE002" },
+    });
+    await screen.findByText("合成官服特许池");
+
+    first.unmount();
+
+    render(<App />);
+    await screen.findByText("合成官服特许池");
+    expect(screen.getByTestId("account-nickname").textContent).toBe("合成测试账号B");
+    expect(screen.getByRole("switch", { name: "展示五星" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("opens ExportImageDialog, filters by time range, previews rendered PNG, and saves to disk", async () => {
+    const fakeCtx = {
+      scale: vi.fn(),
+      fillRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      arcTo: vi.fn(),
+      closePath: vi.fn(),
+      ellipse: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      clip: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      drawImage: vi.fn(),
+      fillText: vi.fn(),
+      measureText: vi.fn((t: string) => ({ width: t.length * 7 })),
+      createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+    } as unknown as CanvasRenderingContext2D;
+    const getCtxSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(fakeCtx);
+    const pngDataUrl =
+      "data:image/png;base64," +
+      btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00));
+    const toDataUrlSpy = vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(pngDataUrl);
+
+    try {
+      render(<App />);
+      await screen.findByText("合成特许寻访二期");
+
+      fireEvent.click(screen.getByRole("button", { name: "导出长图或组图" }));
+      const dlg = screen.getByRole("dialog", { name: /导出长图 \/ 组图/ });
+      expect(within(dlg).getByText(/当前分类下匹配 2 个卡池 · 120 抽/)).toBeTruthy();
+
+      const previewImg = await within(dlg).findByAltText("导出预览第 1 张");
+      expect(previewImg.getAttribute("src")).toBe(pngDataUrl);
+
+      // Switch to 近 30 天 -> 2025 mock data yields 0 matched draws
+      fireEvent.click(within(dlg).getByRole("button", { name: "近 30 天" }));
+      expect(await within(dlg).findByText(/当前分类下匹配 0 个卡池 · 0 抽/)).toBeTruthy();
+      expect(within(dlg).getByText(/暂无抽卡记录，无法生成图片/)).toBeTruthy();
+
+      // Switch back to 全部时间 & save to disk
+      fireEvent.click(within(dlg).getByRole("button", { name: "全部时间" }));
+      await within(dlg).findByAltText("导出预览第 1 张");
+      fireEvent.click(within(dlg).getByRole("button", { name: /保存到本地/ }));
+      expect(await within(dlg).findByText(/已导出 1 张：beg-share-mock\.png/)).toBeTruthy();
+      fireEvent.click(within(dlg).getByRole("button", { name: "打开导出文件夹" }));
+    } finally {
+      cleanup();
+      getCtxSpy.mockRestore();
+      toDataUrlSpy.mockRestore();
+    }
   });
 });

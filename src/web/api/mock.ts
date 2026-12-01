@@ -1,17 +1,24 @@
 import accountsSample from "../mock/accounts.json";
 import analysisSample from "../mock/analysis.sample.json";
 import syncJobSample from "../mock/sync-job.json";
+import { DEFAULT_USER_PREFS, mergePrefs, parsePrefsPatch, type UserPrefs } from "../../core/prefs.js";
+import { exportImagePartName, validateExportImages } from "../../core/export-image.js";
+import { deriveGlobalSummary } from "../lib/bar.js";
 import type {
   AccountAnalysis,
   AccountAvatarResponse,
   AccountSummary,
   CacheScanResponse,
   DeleteAccountResponse,
+  ExportImageResponse,
   ImportResponse,
   PassportInspectResponse,
   PassportQrCreateResponse,
   PassportQrStatusResponse,
+  PoolGroup,
   SyncJob,
+  Tab,
+  TabOverview,
   UpdateSettings,
   VaultSession,
 } from "./types.js";
@@ -51,6 +58,7 @@ const mockQrSessions = new Map<string, { save: boolean; polls: number }>();
 let mockVault: VaultSession[] = [{ ...DEFAULT_MOCK_VAULT }];
 const mockAvatars = new Map<string, string>();
 const mockDeletedAccounts = new Set<string>();
+let mockPrefs: UserPrefs = { ...DEFAULT_USER_PREFS };
 let mockUpdateSettings: UpdateSettings = {
   mirror: "auto",
   customMirror: "",
@@ -66,11 +74,102 @@ export function resetMockState(): void {
   mockVault = [{ ...DEFAULT_MOCK_VAULT }];
   mockAvatars.clear();
   mockDeletedAccounts.clear();
+  mockPrefs = { ...DEFAULT_USER_PREFS };
   mockUpdateSettings = {
     mirror: "auto",
     customMirror: "",
     includePrerelease: true,
   };
+}
+
+function toMockMs(raw: string | undefined): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return n < 1e11 ? n * 1000 : n;
+}
+
+function filterMockAnalysis(src: AccountAnalysis, queryStr: string | undefined): AccountAnalysis {
+  if (!queryStr) return src;
+  const sp = new URLSearchParams(queryStr);
+  const fromRaw = sp.get("from");
+  const toRaw = sp.get("to");
+  if (!fromRaw && !toRaw) return src;
+  const from = fromRaw ? Number(fromRaw) : undefined;
+  const to = toRaw ? Number(toRaw) : undefined;
+  const inWin = (ts: string | undefined): boolean => {
+    const ms = toMockMs(ts);
+    if (from !== undefined && ms < from) return false;
+    if (to !== undefined && ms > to) return false;
+    return true;
+  };
+
+  const groups: PoolGroup[] = [];
+  for (const g of src.groups) {
+    const hits = g.hits.filter((h) => inWin(h.gachaTs));
+    const freeBatches = g.freeBatches.filter((b) => inWin(b.gachaTs));
+    const weaponTenRolls = g.weaponTenRolls?.filter((w) => inWin(w.gachaTs));
+    const gStart = toMockMs(g.firstTs);
+    const gEnd = toMockMs(g.lastTs);
+    const overlaps = (from === undefined || gEnd >= from) && (to === undefined || gStart <= to);
+    if (!overlaps) continue;
+    const fullyInside = (from === undefined || gStart >= from) && (to === undefined || gEnd <= to);
+    if (fullyInside) {
+      groups.push(g);
+      continue;
+    }
+    if (hits.length === 0 && freeBatches.length === 0 && !weaponTenRolls?.length) continue;
+    const freeDraws = freeBatches.reduce((s, b) => s + b.size, 0) + hits.filter((h) => h.isFree).length * 10;
+    const paidDraws = hits.reduce((s, h) => s + (h.isFree ? 0 : h.pity), 0);
+    const total = Math.max(hits.length, paidDraws + freeDraws);
+    const free = Math.min(total, freeDraws);
+    groups.push({
+      ...g,
+      hits,
+      freeBatches,
+      ...(weaponTenRolls ? { weaponTenRolls } : {}),
+      total,
+      paid: total - free,
+      free,
+      count6: hits.length,
+    });
+  }
+
+  const tabs: Tab[] = ["limited", "weapon", "standard", "beginner"];
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+  const overview = Object.fromEntries(
+    tabs.map((t): [Tab, TabOverview] => {
+      const gs = groups.filter((g) => g.tab === t);
+      const hits = gs.flatMap((g) => g.hits);
+      const paidHits = hits.filter((h) => !h.isFree);
+      const withUp = gs.filter((g) => g.hits.some((h) => h.isUp === true));
+      const ups = withUp.reduce((s, g) => s + g.hits.filter((h) => h.isUp === true).length, 0);
+      return [
+        t,
+        {
+          total: gs.reduce((s, g) => s + g.total, 0),
+          count6: hits.length,
+          offBanner: hits.filter((h) => h.isUp === false).length,
+          upCount: hits.filter((h) => h.isUp === true).length,
+          avgPity6: paidHits.length ? round1(paidHits.reduce((s, h) => s + h.pity, 0) / paidHits.length) : null,
+          avgCostPerUp: ups > 0 ? round1(withUp.reduce((s, g) => s + g.paid, 0) / ups) : null,
+          badges: [],
+          luckCounts: {
+            ou: hits.filter((h) => h.luck === "ou").length,
+            fei: hits.filter((h) => h.luck === "fei").length,
+          },
+        },
+      ];
+    }),
+  ) as AccountAnalysis["overview"];
+
+  const baseRes: AccountAnalysis = {
+    accountKey: src.accountKey,
+    generatedAt: src.generatedAt,
+    overview,
+    groups,
+    notes: src.notes.filter((n) => groups.some((g) => n.includes(`「${g.title}」`))),
+  };
+  return { ...baseRes, global: deriveGlobalSummary(baseRes) };
 }
 
 const analysisAccountB: AccountAnalysis = {
@@ -191,10 +290,18 @@ export async function mockFetch<T>(
   init: { method?: string; body?: unknown } = {},
 ): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
-  const [pathname] = path.split("?");
+  const [pathname, queryStr] = path.split("?");
 
   if (pathname === "/api/health") {
     return { ok: true, version: "0.1.0-mock" } as T;
+  }
+
+  if (pathname === "/api/prefs") {
+    if (method === "GET") return { ...mockPrefs } as T;
+    if (method === "PUT") {
+      mockPrefs = mergePrefs(mockPrefs, parsePrefsPatch(init.body ?? {}));
+      return { ...mockPrefs } as T;
+    }
   }
 
   if (pathname === "/api/accounts") {
@@ -242,6 +349,9 @@ export async function mockFetch<T>(
     }
     mockDeletedAccounts.add(key);
     mockAvatars.delete(key);
+    if (mockPrefs.lastAccountKey === key) {
+      mockPrefs = { ...mockPrefs, lastAccountKey: "" };
+    }
     const res: DeleteAccountResponse = {
       accountKey: key,
       deleted: true,
@@ -255,10 +365,11 @@ export async function mockFetch<T>(
     const key = decodeURIComponent(
       pathname.slice("/api/accounts/".length, -"/analysis".length),
     );
-    if (key === "cn_1_SYNTHUID002_SYNTHROLE002") {
-      return analysisAccountB as T;
-    }
-    return (analysisSample as AccountAnalysis) as T;
+    const base =
+      key === "cn_1_SYNTHUID002_SYNTHROLE002"
+        ? analysisAccountB
+        : (analysisSample as AccountAnalysis);
+    return filterMockAnalysis(base, queryStr) as T;
   }
 
   if (pathname === "/api/cache/scan") {
@@ -443,6 +554,21 @@ export async function mockFetch<T>(
 
   if (pathname === "/api/backup" && method === "POST") {
     return { file: "gacha-backup-mock.sqlite" } as T;
+  }
+
+  if (pathname === "/api/export/image" && method === "POST") {
+    const body = (init.body ?? {}) as { images?: unknown };
+    const imgs = validateExportImages(body.images);
+    const files = imgs.map((_, i) =>
+      imgs.length === 1 ? "beg-share-mock.png" : `beg-share-mock-${exportImagePartName(i, imgs.length)}`,
+    );
+    const res: ExportImageResponse = {
+      dir: "C:\\mock\\data\\exports",
+      files,
+      count: files.length,
+      bytes: imgs.reduce((s, b64) => s + Math.floor((b64.length * 3) / 4), 0),
+    };
+    return res as T;
   }
 
   if (pathname === "/api/export/save" && method === "POST") {

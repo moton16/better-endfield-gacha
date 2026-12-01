@@ -473,6 +473,12 @@ export function listOperatorAvatars(): AvatarPreset[] {
   }));
 }
 
+export const ANON_AVATAR_KEY = "media/avatars/item_chr_0003_endminf.webp";
+
+export function anonymousAvatarUrl(): string | null {
+  return resolveAccountAvatarUrl(ANON_AVATAR_KEY);
+}
+
 export function resolveAccountAvatarUrl(avatar?: string): string | null {
   if (typeof avatar !== "string") return null;
   const trimmed = avatar.trim();

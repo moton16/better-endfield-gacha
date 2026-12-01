@@ -1,7 +1,12 @@
 import { useState } from "preact/hooks";
 import type { AccountGlobalSummary, AccountSummary } from "../api/types.js";
 import { fmtCompactCost, formatAccountOptionLabel, maskName, type UiCostSummary } from "../lib/bar.js";
-import { currencyIconFor, resolveAccountAvatarUrl, useMediaManifest } from "../lib/media.js";
+import {
+  anonymousAvatarUrl,
+  currencyIconFor,
+  resolveAccountAvatarUrl,
+  useMediaManifest,
+} from "../lib/media.js";
 
 const AVATAR_KEY_PREFIX = "beg.avatar.";
 
@@ -37,6 +42,7 @@ export function Header({
   onOpenSync,
   onOpenData,
   onOpenUpdate,
+  onOpenShareImage,
   onOpenAvatarPicker,
   onRequestDeleteAccount,
   mock,
@@ -52,6 +58,7 @@ export function Header({
   onOpenSync: () => void;
   onOpenData: () => void;
   onOpenUpdate?: () => void;
+  onOpenShareImage?: () => void;
   onOpenAvatarPicker: () => void;
   onRequestDeleteAccount?: () => void;
   mock: boolean;
@@ -64,9 +71,13 @@ export function Header({
   const totalDraws = globalSummary?.totalDraws ?? current?.counts.draws ?? 0;
   const charCost = costSummary?.charCost ?? 0;
   const weaponCost = costSummary?.weaponCost ?? 0;
-  const uidDisplay = current ? (privacy ? current.maskedKey : current.accountKey.slice(-10)) : "";
+  const uidDisplay = current && !privacy ? current.accountKey.slice(-10) : "";
   const rawAvatar = current ? (current.avatar || readStoredAvatar(current.accountKey)) : "";
-  const avatarUrl = !privacy && rawAvatar ? resolveAccountAvatarUrl(rawAvatar) : null;
+  const avatarUrl = privacy
+    ? anonymousAvatarUrl()
+    : rawAvatar
+      ? resolveAccountAvatarUrl(rawAvatar)
+      : null;
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
   const effectiveAvatarUrl = avatarUrl && avatarUrl !== failedAvatarUrl ? avatarUrl : null;
   const rawDiamondUrl = currencyIconFor("item_diamond");
@@ -117,15 +128,15 @@ export function Header({
               onClick={onOpenAvatarPicker}
             >
               <span class="header-avatar-inner">
-                {privacy ? (
-                  "终"
-                ) : effectiveAvatarUrl ? (
+                {effectiveAvatarUrl ? (
                   <img
                     class="header-avatar-img"
                     src={effectiveAvatarUrl}
                     alt=""
                     onError={() => setFailedAvatarUrl(effectiveAvatarUrl)}
                   />
+                ) : privacy ? (
+                  "终"
                 ) : (
                   [...current.nickname][0] ?? "终"
                 )}
@@ -194,36 +205,48 @@ export function Header({
             </div>
 
             <div class="player-right">
-              <button
-                type="button"
-                class="uid-copy-btn"
-                onClick={() => void handleCopyId()}
-                title={privacy ? "隐私遮罩状态不可复制明文" : "复制账号标识"}
-              >
-                <span>ID:{uidDisplay}</span>
-                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" aria-hidden="true">
-                  <rect
-                    x="5.5"
-                    y="5.5"
-                    width="8"
-                    height="8"
-                    rx="1.4"
-                    stroke="currentColor"
-                    stroke-width="1.3"
-                  />
-                  <path
-                    d="M3.5 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5"
-                    stroke="currentColor"
-                    stroke-width="1.3"
-                    stroke-linecap="round"
-                  />
-                </svg>
-              </button>
+              {!privacy && (
+                <button
+                  type="button"
+                  class="uid-copy-btn"
+                  onClick={() => void handleCopyId()}
+                  title="复制账号标识"
+                >
+                  <span>ID:{uidDisplay}</span>
+                  <svg viewBox="0 0 16 16" width="11" height="11" fill="none" aria-hidden="true">
+                    <rect
+                      x="5.5"
+                      y="5.5"
+                      width="8"
+                      height="8"
+                      rx="1.4"
+                      stroke="currentColor"
+                      stroke-width="1.3"
+                    />
+                    <path
+                      d="M3.5 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5"
+                      stroke="currentColor"
+                      stroke-width="1.3"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </button>
+              )}
 
               <div class="header-micro-actions">
                 <button type="button" class="micro-pill-btn primary-tint" onClick={onOpenSync}>
                   同步
                 </button>
+                {onOpenShareImage && (
+                  <button
+                    type="button"
+                    class="micro-pill-btn"
+                    aria-label="导出长图或组图"
+                    onClick={onOpenShareImage}
+                  >
+                    长图
+                  </button>
+                )}
                 <button type="button" class="micro-pill-btn" onClick={onOpenData}>
                   导入/导出
                 </button>
