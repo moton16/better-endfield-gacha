@@ -1,6 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { toCsv } from "../../core/io/csv.js";
+import {
+  EXPORT_IMAGE_BODY_LIMIT,
+  ExportImageError,
+  exportImagePartName,
+  validateExportImages,
+} from "../../core/export-image.js";
 import { applyImport, createBackup, planImport } from "../../core/io/importer.js";
 import { looksLikeLcx, parseLcx, readLcxMeta, resolveLcxAccount, type PoolMapEntry } from "../../core/io/lcx.js";
 import { applyRestore, backupsDir, listBackups, planRestore, resolveBackupFile } from "../../core/io/restore.js";
@@ -100,19 +106,34 @@ function stamp(now = new Date()): string {
   return `${raw.slice(0, 8)}-${raw.slice(8, 14)}`;
 }
 
-function writeUnique(dir: string, base: string, ext: string, text: string): string {
+function writeUnique(dir: string, base: string, ext: string, data: string | Buffer): string {
   fs.mkdirSync(dir, { recursive: true });
   for (let i = 0; i < 10_000; i++) {
     const name = i === 0 ? `${base}.${ext}` : `${base}-${i}.${ext}`;
     const full = path.join(dir, name);
     try {
-      fs.writeFileSync(full, text, { encoding: "utf8", flag: "wx" });
+      fs.writeFileSync(full, data, { encoding: "utf8", flag: "wx" });
       return full;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
     }
   }
   throw new HttpError(500, "无法生成导出文件名", "export_failed");
+}
+
+/** 创建不冲突的子目录（非递归 mkdir，EEXIST 时加序号重试） */
+function mkdirUnique(parent: string, base: string): string {
+  fs.mkdirSync(parent, { recursive: true });
+  for (let i = 0; i < 10_000; i++) {
+    const full = path.join(parent, i === 0 ? base : `${base}-${i}`);
+    try {
+      fs.mkdirSync(full);
+      return full;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    }
+  }
+  throw new HttpError(500, "无法生成导出目录名", "export_failed");
 }
 
 function requireDiskDataDir(deps: AppDeps, what: string): string {
@@ -167,6 +188,34 @@ export function register(router: Router, deps: AppDeps): void {
       accounts: out.accounts,
       records: out.records,
     };
+  });
+
+  /** 分享长图/组图落盘到 <数据目录>/exports/：只收 PNG 字节（校验魔数），文件名由服务端生成 */
+  router.post("/api/export/image", async (c) => {
+    const body = await c.json<{ images?: unknown }>(EXPORT_IMAGE_BODY_LIMIT);
+    const root = requireDiskDataDir(deps, "图片导出");
+    let images: string[];
+    try {
+      images = validateExportImages(body.images);
+    } catch (err) {
+      if (err instanceof ExportImageError) throw new HttpError(400, err.message, "bad_request");
+      throw err;
+    }
+    const exportsDir = path.join(root, "exports");
+    const base = `beg-share-${stamp()}`;
+    const bufs = images.map((b64) => Buffer.from(b64, "base64"));
+    const bytes = bufs.reduce((s, b) => s + b.length, 0);
+    if (bufs.length === 1) {
+      const full = writeUnique(exportsDir, base, "png", bufs[0]!);
+      return { dir: exportsDir, files: [path.basename(full)], count: 1, bytes };
+    }
+    const dir = mkdirUnique(exportsDir, base);
+    const files = bufs.map((buf, i) => {
+      const name = exportImagePartName(i, bufs.length);
+      fs.writeFileSync(path.join(dir, name), buf, { flag: "wx" });
+      return name;
+    });
+    return { dir, files, count: files.length, bytes };
   });
 
   router.post("/api/open-folder", async (c) => {

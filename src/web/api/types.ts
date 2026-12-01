@@ -15,6 +15,8 @@ export type {
   WeaponTenRollItem,
 } from "../../core/analysis/types.js";
 
+export type { UserPrefs } from "../../core/prefs.js";
+
 export interface HealthResponse {
   ok: boolean;
   version: string;
@@ -202,6 +204,13 @@ export interface ExportSaveResponse {
   bytes: number;
   accounts: number;
   records: number;
+}
+
+export interface ExportImageResponse {
+  dir: string;
+  files: string[];
+  count: number;
+  bytes: number;
 }
 
 export interface BackupFileInfo {

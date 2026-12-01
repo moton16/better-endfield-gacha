@@ -8,6 +8,7 @@ import * as importexport from "./importexport.js";
 import * as jobs from "./jobs.js";
 import * as link from "./link.js";
 import * as passport from "./passport.js";
+import * as prefs from "./prefs.js";
 import * as records from "./records.js";
 import * as sync from "./sync.js";
 import * as update from "./update.js";
@@ -15,6 +16,7 @@ import * as update from "./update.js";
 export function registerRoutes(router: Router, deps: AppDeps): void {
   health.register(router, deps);
   accounts.register(router, deps);
+  prefs.register(router, deps);
   analysis.register(router, deps);
   records.register(router, deps);
   sync.register(router, deps);

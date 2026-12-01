@@ -1,4 +1,4 @@
-import { analyzeAccountCore } from "../core/analysis/engine.js";
+import { analyzeAccountInRange, parseRangeQuery } from "../core/analysis/range.js";
 import {
   formatBindingsLabel,
   grantOAuth,
@@ -12,6 +12,12 @@ import {
   type Provider,
 } from "../core/auth/passport.js";
 import { toCsv } from "../core/io/csv.js";
+import {
+  ExportImageError,
+  exportImagePartName,
+  validateExportImages,
+} from "../core/export-image.js";
+import { parsePrefsPatch, PrefsError } from "../core/prefs.js";
 import { looksLikeLcx, parseLcx, readLcxMeta, resolveLcxAccount, type PoolMapEntry } from "../core/io/lcx.js";
 import { planImport } from "../core/io/plan.js";
 import { parseV1 } from "../core/io/v1.js";
@@ -53,6 +59,7 @@ import { VERSION } from "../version.js";
 import { ApiError, type ApiTransport } from "../web/api/errors.js";
 import type {
   BackupListResponse,
+  ExportImageResponse,
   ExportSaveResponse,
   PassportQrStatusResponse,
   SyncJob,
@@ -101,6 +108,8 @@ export interface MobileRouterDeps {
   initialUpdateState?: MobileUpdatePersistedState;
   initialSettingsJson?: string;
   onShareExport?: (opts: { filename: string; mime: string; text: string }) => Promise<boolean>;
+  /** 分享长图/组图：逐张落盘 + 一次系统分享（避免单次巨型 JSON 触发 OOM） */
+  onShareExportImages?: (opts: { filenames: string[]; images: string[] }) => Promise<boolean>;
 }
 
 function parseJsonSafe(raw: string | undefined): unknown {
@@ -427,6 +436,21 @@ export function createMobileTransport(deps: MobileRouterDeps): ApiTransport {
       });
     }
 
+    if (method === "GET" && pathname === "/api/prefs") {
+      return deps.store.getPrefs();
+    }
+
+    if (method === "PUT" && pathname === "/api/prefs") {
+      try {
+        const next = deps.store.setPrefs(parsePrefsPatch(body));
+        await deps.store.flushPersist();
+        return next;
+      } catch (err) {
+        if (err instanceof PrefsError) throw new ApiError(400, "bad_request", err.message);
+        throw err;
+      }
+    }
+
     const avatarMatch = /^\/api\/accounts\/([^/]+)\/avatar$/.exec(pathname);
     if (method === "PUT" && avatarMatch) {
       const key = decodeURIComponent(avatarMatch[1]!);
@@ -460,14 +484,24 @@ export function createMobileTransport(deps: MobileRouterDeps): ApiTransport {
       if (!deps.store.getAccount(key)) {
         throw new ApiError(404, "not_found", "账号不存在");
       }
-      return analyzeAccountCore({
-        accountKey: key,
-        records: deps.store.getRecords(key),
-        pools: deps.store.getAllPools(),
-        rerunChar: deps.store.getRerunCounts(key, "char"),
-        rerunWeapon: deps.store.getRerunCounts(key, "weapon"),
-        upOverride: activeUpOverride(),
-      });
+      let range;
+      try {
+        range = parseRangeQuery(url.searchParams);
+      } catch (err) {
+        if (err instanceof RangeError) throw new ApiError(400, "bad_request", err.message);
+        throw err;
+      }
+      return analyzeAccountInRange(
+        {
+          accountKey: key,
+          records: deps.store.getRecords(key),
+          pools: deps.store.getAllPools(),
+          rerunChar: deps.store.getRerunCounts(key, "char"),
+          rerunWeapon: deps.store.getRerunCounts(key, "weapon"),
+          upOverride: activeUpOverride(),
+        },
+        range,
+      );
     }
 
     const recordsMatch = /^\/api\/accounts\/([^/]+)\/records$/.exec(pathname);
@@ -699,6 +733,28 @@ export function createMobileTransport(deps: MobileRouterDeps): ApiTransport {
 
     if (method === "DELETE" && pathname === "/api/passport/vault") {
       return { cleared: await deps.vault.clear() };
+    }
+
+    if (method === "POST" && pathname === "/api/export/image") {
+      let images: string[];
+      try {
+        images = validateExportImages(body.images);
+      } catch (err) {
+        if (err instanceof ExportImageError) throw new ApiError(400, "bad_request", err.message);
+        throw err;
+      }
+      const base = `beg-share-${stamp()}`;
+      const files = images.map((_, i) => (images.length === 1 ? `${base}.png` : `${base}-${exportImagePartName(i, images.length)}`));
+      if (deps.onShareExportImages) {
+        await deps.onShareExportImages({ filenames: files, images });
+      }
+      const res: ExportImageResponse = {
+        dir: "app-share",
+        files,
+        count: files.length,
+        bytes: images.reduce((s, b64) => s + Math.floor((b64.length * 3) / 4), 0),
+      };
+      return res;
     }
 
     if (method === "POST" && pathname === "/api/export/save") {

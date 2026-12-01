@@ -1647,4 +1647,92 @@ describe("W3 local HTTP server", () => {
     expect(store.getRecords(accB.accountKey)).toHaveLength(1);
     expect(store.getPool("special_synth_1")).not.toBeNull();
   });
+
+  it("prefs 跨重启持久化 + analysis 时间过滤 + export/image PNG 落盘校验", async () => {
+    const dataDir = mkTempDir("beg-prefs-img-");
+    const store = GachaStore.open(dataDir);
+    const acc = mkAccount({
+      bindingUid: "PREF_UID",
+      roleId: "PREF_ROLE",
+      accountKey: buildAccountKey({ region: "cn", channelMasterId: "2", bindingUid: "PREF_UID", roleId: "PREF_ROLE" }),
+    });
+    store.upsertAccount(acc);
+    store.insertRecords(acc.accountKey, [
+      { ...mkRecord(1), gachaTs: "1760000010000", seqId: "1" },
+      { ...mkRecord(2), gachaTs: "1760000090000", seqId: "2" },
+    ]);
+
+    const { app } = createMemoryApp({ dataDir, deps: { store } });
+    const base = (await app.listen()).split("#")[0]!.replace(/\/$/, "");
+
+    // 1. 默认偏好 + PUT 更新 + 删号清理 lastAccountKey
+    const p0 = await (await fetch(`${base}/api/prefs`, { headers: { "X-BEG-Key": app.key } })).json();
+    expect(p0).toEqual({ privacy: true, lastAccountKey: "", showFiveStar: false });
+
+    const p1 = await (
+      await fetch(`${base}/api/prefs`, {
+        method: "PUT",
+        headers: { "X-BEG-Key": app.key, "Content-Type": "application/json" },
+        body: JSON.stringify({ privacy: false, showFiveStar: true, lastAccountKey: acc.accountKey }),
+      })
+    ).json();
+    expect(p1).toEqual({ privacy: false, lastAccountKey: acc.accountKey, showFiveStar: true });
+
+    const badPref = await fetch(`${base}/api/prefs`, {
+      method: "PUT",
+      headers: { "X-BEG-Key": app.key, "Content-Type": "application/json" },
+      body: JSON.stringify({ privacy: "yes" }),
+    });
+    expect(badPref.status).toBe(400);
+
+    // 2. analysis 时间窗与非法参数 400
+    const rangeRes = (await (
+      await fetch(`${base}/api/accounts/${encodeURIComponent(acc.accountKey)}/analysis?from=1760000050000&to=1760000099000`, {
+        headers: { "X-BEG-Key": app.key },
+      })
+    ).json()) as { global: { totalDraws: number } };
+    expect(rangeRes.global.totalDraws).toBe(1);
+
+    const badRange = await fetch(`${base}/api/accounts/${encodeURIComponent(acc.accountKey)}/analysis?from=200&to=100`, {
+      headers: { "X-BEG-Key": app.key },
+    });
+    expect(badRange.status).toBe(400);
+
+    // 3. POST /api/export/image 校验魔数与写入 exports/
+    const fakeB64 = Buffer.from("NOT_PNG").toString("base64");
+    const badImg = await fetch(`${base}/api/export/image`, {
+      method: "POST",
+      headers: { "X-BEG-Key": app.key, "Content-Type": "application/json" },
+      body: JSON.stringify({ images: [fakeB64] }),
+    });
+    expect(badImg.status).toBe(400);
+
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
+    const pngB64 = pngBytes.toString("base64");
+    const single = (await (
+      await fetch(`${base}/api/export/image`, {
+        method: "POST",
+        headers: { "X-BEG-Key": app.key, "Content-Type": "application/json" },
+        body: JSON.stringify({ images: [`data:image/png;base64,${pngB64}`] }),
+      })
+    ).json()) as { dir: string; files: string[]; count: number };
+    expect(single.count).toBe(1);
+    expect(single.files[0]).toMatch(/^beg-share-.*\.png$/);
+    expect(fs.existsSync(path.join(single.dir, single.files[0]!))).toBe(true);
+
+    const multi = (await (
+      await fetch(`${base}/api/export/image`, {
+        method: "POST",
+        headers: { "X-BEG-Key": app.key, "Content-Type": "application/json" },
+        body: JSON.stringify({ images: [pngB64, pngB64] }),
+      })
+    ).json()) as { dir: string; files: string[]; count: number };
+    expect(multi.count).toBe(2);
+    expect(multi.files).toEqual(["page-01.png", "page-02.png"]);
+    expect(fs.existsSync(path.join(multi.dir, "page-02.png"))).toBe(true);
+
+    // 删号后 lastAccountKey 应被置空，其余偏好保留
+    store.deleteAccount(acc.accountKey);
+    expect(store.getPrefs()).toEqual({ privacy: false, lastAccountKey: "", showFiveStar: true });
+  });
 });

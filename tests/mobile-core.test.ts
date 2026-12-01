@@ -592,4 +592,107 @@ describe("MobileStore parity & MobileRouter Route-B flow", () => {
     expect(applied.started).toBe(true);
     expect(installedVer).toBe("0.3.0");
   });
+
+  it("supports MobileStore prefs + v1 backward compat, analysis range filter, and /api/export/image bridge", async () => {
+    const store = new MobileStore();
+    // 旧版 v1 快照缺少 prefs 字段 -> 优雅回退默认值
+    store.loadSnapshot({
+      version: 1,
+      accounts: [],
+      records: [],
+      pools: [],
+      rerunCounts: [],
+      avatars: [],
+    });
+    expect(store.getPrefs()).toEqual({ privacy: true, lastAccountKey: "", showFiveStar: false });
+
+    const acc: AccountRow = {
+      accountKey: "cn_2_MOB_UID_MOB_ROLE",
+      region: "cn",
+      channelMasterId: "2",
+      bindingUid: "MOB_UID",
+      roleId: "MOB_ROLE",
+      nickname: "移动测试",
+      serverId: "1",
+      serverName: "China",
+      channelName: "bilibili服",
+      source: "passport",
+      updatedAt: 1760000090000,
+    };
+    store.upsertAccount(acc);
+    store.insertRecords(acc.accountKey, [
+      {
+        type: "char",
+        feed: "char:E_CharacterGachaPoolType_Special",
+        poolType: "E_CharacterGachaPoolType_Special",
+        poolId: "sp_m",
+        poolName: "移动测试池",
+        itemId: "chr_1",
+        itemName: "测试干员",
+        itemSubType: "",
+        rarity: 6,
+        isFree: false,
+        isNew: true,
+        gachaTs: "1760000010000",
+        seqId: "1",
+        kind: "draw",
+      },
+      {
+        type: "char",
+        feed: "char:E_CharacterGachaPoolType_Special",
+        poolType: "E_CharacterGachaPoolType_Special",
+        poolId: "sp_m",
+        poolName: "移动测试池",
+        itemId: "chr_4",
+        itemName: "四星",
+        itemSubType: "",
+        rarity: 4,
+        isFree: false,
+        isNew: false,
+        gachaTs: "1760000090000",
+        seqId: "2",
+        kind: "draw",
+      },
+    ]);
+
+    const sharedBatches: Array<{ filenames: string[]; images: string[] }> = [];
+    const transport = createMobileTransport({
+      store,
+      vault: new MobileVault(),
+      onShareExportImages: async (opts) => {
+        sharedBatches.push(opts);
+        return true;
+      },
+    });
+
+    const putPrefs = (await transport("/api/prefs", {
+      method: "PUT",
+      body: { privacy: false, lastAccountKey: acc.accountKey, showFiveStar: true },
+    })) as { privacy: boolean; lastAccountKey: string; showFiveStar: boolean };
+    expect(putPrefs).toEqual({ privacy: false, lastAccountKey: acc.accountKey, showFiveStar: true });
+
+    const snap = store.exportSnapshot();
+    expect(snap.version).toBe(1);
+    expect(snap.prefs).toEqual(putPrefs);
+
+    const ranged = (await transport(
+      `/api/accounts/${encodeURIComponent(acc.accountKey)}/analysis?from=1760000050000&to=1760000099000`,
+      { method: "GET" },
+    )) as AccountAnalysis;
+    expect(ranged.global?.totalDraws).toBe(1);
+    expect(ranged.groups[0]?.pending).toBe(1);
+
+    const pngB64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]).toString("base64");
+    const imgRes = (await transport("/api/export/image", {
+      method: "POST",
+      body: { images: [pngB64, pngB64] },
+    })) as { count: number; files: string[] };
+    expect(imgRes.count).toBe(2);
+    expect(sharedBatches).toHaveLength(1);
+    expect(sharedBatches[0]!.filenames).toHaveLength(2);
+
+    // 删号同步清理 lastAccountKey
+    await transport(`/api/accounts/${encodeURIComponent(acc.accountKey)}`, { method: "DELETE" });
+    expect(store.getPrefs().lastAccountKey).toBe("");
+  });
 });

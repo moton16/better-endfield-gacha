@@ -1,7 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { analyzeAccount } from "../core/analysis/index.js";
+import { analyzeAccount, type AnalysisRange } from "../core/analysis/index.js";
 import type { DiscoverOptions } from "../core/cache/locations.js";
 import { GachaStore } from "../core/storage/store.js";
 import type { RuntimeEnvInfo } from "../core/update/types.js";
@@ -19,7 +19,7 @@ export interface AppDeps {
   webDir?: string;
   jobs: JobManager;
   /** 注入以便测试：默认指向 core/analysis 的 analyzeAccount */
-  analysis: (accountKey: string) => unknown;
+  analysis: (accountKey: string, range?: AnalysisRange) => unknown;
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   cacheDiscover?: DiscoverOptions;
@@ -65,7 +65,7 @@ export function createApp(o: AppOptions) {
     version: o.deps?.version ?? VERSION,
     analysis:
       o.deps?.analysis ??
-      ((accountKey: string) =>
+      ((accountKey: string, range?: AnalysisRange) =>
         analyzeAccount({
           accountKey,
           records: store.getRecords(accountKey),
@@ -73,6 +73,7 @@ export function createApp(o: AppOptions) {
           rerunChar: store.getRerunCounts(accountKey, "char"),
           rerunWeapon: store.getRerunCounts(accountKey, "weapon"),
           dataDir: o.dataDir,
+          range,
         })),
   };
 
