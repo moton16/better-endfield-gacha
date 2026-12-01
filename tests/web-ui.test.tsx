@@ -930,15 +930,15 @@ describe("Web UI mock mode & interactions", () => {
 
   it("shows female Endministrator avatar in anonymous mode with 终 fallback, and persists prefs across remounts", async () => {
     setMediaManifestForTest({
-      avatars: [{ id: "item_user_avatar_chr_0003_endmin", file: "item_chr_0003_endminf" }],
+      chars: ["chr_0003_endminf"],
     });
 
     const first = render(<App />);
     await screen.findByText("合成特许寻访二期");
 
-    // Anonymous mode uses built-in female Endministrator avatar; onError falls back to "终"
+    // Anonymous mode uses built-in female Endministrator portrait; onError falls back to "终"
     const anonImg = first.container.querySelector(".header-avatar img.header-avatar-img") as HTMLImageElement | null;
-    expect(anonImg?.getAttribute("src")).toBe("./media/avatars/item_chr_0003_endminf.webp");
+    expect(anonImg?.getAttribute("src")).toBe("./media/chars/chr_0003_endminf.webp");
     fireEvent.error(anonImg!);
     expect(screen.getByRole("button", { name: "更换头像" }).textContent).toBe("终");
 

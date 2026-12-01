@@ -473,7 +473,7 @@ export function listOperatorAvatars(): AvatarPreset[] {
   }));
 }
 
-export const ANON_AVATAR_KEY = "media/avatars/item_chr_0003_endminf.webp";
+export const ANON_AVATAR_KEY = "media/chars/chr_0003_endminf.webp";
 
 export function anonymousAvatarUrl(): string | null {
   return resolveAccountAvatarUrl(ANON_AVATAR_KEY);
