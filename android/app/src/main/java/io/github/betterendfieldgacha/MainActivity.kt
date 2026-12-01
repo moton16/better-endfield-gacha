@@ -1,6 +1,7 @@
 package io.github.betterendfieldgacha
 
 import android.annotation.SuppressLint
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -266,6 +267,8 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                         "shareExportFile" -> handleShareExportFile(reqId, payload)
+                        "saveExportImagePart" -> handleSaveExportImagePart(reqId, payload)
+                        "shareExportImages" -> handleShareExportImages(reqId, payload)
                         else -> deliverError(reqId, "未知原生动作：$action")
                     }
                 } catch (e: Exception) {
@@ -398,6 +401,87 @@ class MainActivity : AppCompatActivity() {
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 startActivity(Intent.createChooser(shareIntent, "导出抽卡记录"))
+                deliverOk(reqId, true)
+            } catch (e: Exception) {
+                deliverError(reqId, e.message ?: "无法调起系统分享")
+            }
+        }
+    }
+
+    private fun sanitizeExportFileName(rawName: String, fallback: String): String {
+        val base = File(rawName).name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return if (base.isBlank() || base == "." || base == "..") fallback else base
+    }
+
+    private fun handleSaveExportImagePart(reqId: String, payload: JSONObject) {
+        val safeName = sanitizeExportFileName(payload.optString("filename", "beg-share.png"), "beg-share.png")
+        val reset = payload.optBoolean("reset", false)
+        val b64 = payload.optString("base64", "")
+        if (b64.isBlank()) {
+            deliverError(reqId, "导出图片数据为空")
+            return
+        }
+        val bytes = Base64.decode(b64, Base64.DEFAULT)
+        val pngMagic = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        if (bytes.size < pngMagic.size || !pngMagic.indices.all { bytes[it] == pngMagic[it] }) {
+            deliverError(reqId, "导出图片格式非法（仅支持 PNG）")
+            return
+        }
+
+        val exportDir = File(cacheDir, "exports").apply { mkdirs() }
+        if (reset) {
+            exportDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith(".png", ignoreCase = true)) {
+                    f.delete()
+                }
+            }
+        }
+        File(exportDir, safeName).writeBytes(bytes)
+        deliverOk(reqId, true)
+    }
+
+    private fun handleShareExportImages(reqId: String, payload: JSONObject) {
+        val arr = payload.optJSONArray("filenames")
+        val exportDir = File(cacheDir, "exports")
+        val uris = ArrayList<Uri>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val safeName = sanitizeExportFileName(arr.optString(i, ""), "")
+                if (safeName.isEmpty()) continue
+                val file = File(exportDir, safeName)
+                if (file.isFile) {
+                    uris.add(FileProvider.getUriForFile(this, "${packageName}.fileprovider", file))
+                }
+            }
+        }
+        if (uris.isEmpty()) {
+            deliverError(reqId, "没有可分享的导出图片")
+            return
+        }
+
+        runOnUiThread {
+            try {
+                val clip = ClipData.newRawUri("export", uris[0]).apply {
+                    for (i in 1 until uris.size) {
+                        addItem(ClipData.Item(uris[i]))
+                    }
+                }
+                val shareIntent = if (uris.size == 1) {
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uris[0])
+                        clipData = clip
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                } else {
+                    Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                        type = "image/png"
+                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                        clipData = clip
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                startActivity(Intent.createChooser(shareIntent, "分享抽卡长图"))
                 deliverOk(reqId, true)
             } catch (e: Exception) {
                 deliverError(reqId, e.message ?: "无法调起系统分享")

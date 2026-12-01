@@ -34,6 +34,18 @@ async function downloadTextFallback(opts: { filename: string; mime: string; text
 
 export const MOBILE_VERSION = "0.1.0";
 
+/** 非原生浏览器预览：逐张 `<a download>`（data URL 不经 CSP img-src 约束） */
+async function downloadImagesFallback(opts: { filenames: string[]; images: string[] }): Promise<boolean> {
+  opts.images.forEach((b64, i) => {
+    const a = Object.assign(document.createElement("a"), {
+      href: `data:image/png;base64,${b64}`,
+      download: opts.filenames[i] ?? `beg-share-${i + 1}.png`,
+    });
+    a.click();
+  });
+  return true;
+}
+
 async function bootstrapMobile(): Promise<void> {
   const native = window.__BEG_NATIVE__ ?? createAndroidNativeBridge();
   const store = new MobileStore(native?.saveSnapshot ? (snap) => native.saveSnapshot!(snap) : undefined);
@@ -66,6 +78,20 @@ async function bootstrapMobile(): Promise<void> {
 
   const vault = new MobileVault(native?.vault);
   const shareExportFile = native?.shareExportFile ?? downloadTextFallback;
+  const shareExportImages =
+    native?.saveExportImagePart && native.shareExportImages
+      ? async (opts: { filenames: string[]; images: string[] }): Promise<boolean> => {
+          // 逐张写入，避免单次大 JSON 传参；首张携带 reset 以清理旧分享图
+          for (let i = 0; i < opts.images.length; i++) {
+            await native.saveExportImagePart!({
+              filename: opts.filenames[i]!,
+              base64: opts.images[i]!,
+              reset: i === 0,
+            });
+          }
+          return native.shareExportImages!({ filenames: opts.filenames });
+        }
+      : downloadImagesFallback;
 
   setPlatformCapabilities({
     isMobile: true,
@@ -88,6 +114,7 @@ async function bootstrapMobile(): Promise<void> {
       initialUpdateState,
       initialSettingsJson,
       onShareExport: shareExportFile,
+      onShareExportImages: shareExportImages,
     }),
   );
 

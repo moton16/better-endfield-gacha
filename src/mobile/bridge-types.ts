@@ -57,5 +57,9 @@ export interface NativeMobileBridge {
   };
   openPassportLogin?: (provider: "hypergryph" | "gryphline") => Promise<string | null>;
   shareExportFile?: (opts: { filename: string; mime: string; text: string }) => Promise<boolean>;
+  /** 逐张写入 `cacheDir/exports/`（`reset` 为 true 时先清理旧分享图），避免单次巨型 JSON 传参 OOM */
+  saveExportImagePart?: (opts: { filename: string; base64: string; reset?: boolean }) => Promise<boolean>;
+  /** 对已落盘的多张图片发起一次系统分享（单图 ACTION_SEND / 多图 ACTION_SEND_MULTIPLE） */
+  shareExportImages?: (opts: { filenames: string[] }) => Promise<boolean>;
   update?: MobileUpdateBridge;
 }

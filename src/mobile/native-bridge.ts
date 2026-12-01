@@ -113,6 +113,9 @@ export function createAndroidNativeBridge(): NativeMobileBridge | undefined {
       invoke<string | null>("openPassportLogin", { provider }),
     shareExportFile: (opts: { filename: string; mime: string; text: string }) =>
       invoke<boolean>("shareExportFile", opts),
+    saveExportImagePart: (opts: { filename: string; base64: string; reset?: boolean }) =>
+      invoke<boolean>("saveExportImagePart", opts),
+    shareExportImages: (opts: { filenames: string[] }) => invoke<boolean>("shareExportImages", opts),
     update: {
       readState: () => invoke<MobileUpdatePersistedState>("updateReadState"),
       writeSettings: (settingsJson: string) => invoke<void>("updateWriteSettings", { settingsJson }),
