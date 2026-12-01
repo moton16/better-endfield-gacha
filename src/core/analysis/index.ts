@@ -1,5 +1,6 @@
 import type { GachaRecord, PoolInfo, RerunCount } from "../types.js";
 import { analyzeAccountCore } from "./engine.js";
+import { analyzeAccountInRange, type AnalysisRange } from "./range.js";
 import type { AccountAnalysis } from "./types.js";
 import { makeUpResolver } from "./up.js";
 
@@ -7,6 +8,7 @@ export * from "./config.js";
 export * from "./types.js";
 export { luck, tabOf, tone } from "./common.js";
 export { analyzeAccountCore, type AnalyzeCoreInput } from "./engine.js";
+export { analyzeAccountInRange, hasRange, parseRangeQuery, tsToMs, type AnalysisRange } from "./range.js";
 export { badges, computeRating, globalSummaryFor, overviewFor } from "./summary.js";
 export {
   loadUpMapOverride,
@@ -29,6 +31,8 @@ export interface AnalyzeInput {
   upOverride?: Record<string, { up6Ids?: string[] }>;
   /** 可选时间戳注入，便于测试纯函数幂等性 */
   now?: number;
+  /** 可选时间窗（毫秒闭区间）：先全量定保底，再按窗口重算统计 */
+  range?: AnalysisRange;
 }
 
 export function analyzeAccount(i: AnalyzeInput): AccountAnalysis {
@@ -36,5 +40,5 @@ export function analyzeAccount(i: AnalyzeInput): AccountAnalysis {
     dataDir: i.dataDir,
     override: i.upOverride,
   });
-  return analyzeAccountCore({ ...i, upResolver });
+  return analyzeAccountInRange({ ...i, upResolver }, i.range);
 }

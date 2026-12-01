@@ -1,3 +1,4 @@
+import type { UserPrefs } from "../prefs.js";
 import type { AccountRow, GachaRecord, PoolInfo, RecordType, RerunCount } from "../types.js";
 
 export interface RecordQuery {
@@ -29,4 +30,7 @@ export interface GachaStoreLike {
   getAccountAvatar(accountKey: string): string;
   getAccountAvatars(): Map<string, string>;
   setAccountAvatar(accountKey: string, avatar: string): void;
+  /** 界面偏好（隐私遮罩 / 上次账号 / 展示五星），跨重启持久化 */
+  getPrefs(): UserPrefs;
+  setPrefs(patch: Partial<UserPrefs>): UserPrefs;
 }

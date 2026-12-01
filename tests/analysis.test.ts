@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   analyzeAccount,
+  analyzeAccountInRange,
   badges,
   CHAR_BEGINNER,
   CHAR_JOINT,
@@ -13,6 +14,7 @@ import {
   computeRating,
   luck,
   makeUpResolver,
+  parseRangeQuery,
   RULES,
   tone,
   type PoolGroup,
@@ -983,5 +985,62 @@ describe("computeRating", () => {
       ]),
     ];
     expect(computeRating(fourSuperUnlucky, 300, 4)).toEqual({ ratingLabel: "《绝世非酋》", isLucky: false });
+  });
+
+  it("analyzeAccountInRange：先全量定保底，再按时间窗重算（含跨池已垫、截止 to 的 pending、空窗归零、秒/毫秒兼容）", () => {
+    const records: GachaRecord[] = [
+      // 池 A（ts=1000..1030）：30 抽 4★ 未出 6★，跨池垫 30 抽
+      ...mkMany(1, 30, 4, { poolId: "sp_a", poolName: "池A", ts: 1000 }),
+      // 池 B（ts=2000..5000）：
+      // 2000..2019: 19 抽 4★ + 第 20 抽（ts=2020）出 6★（总小保底 30+20=50，prevPoolDiff=30）
+      ...mkMany(31, 19, 4, { poolId: "sp_b", poolName: "池B", ts: 2000 }),
+      mk({ n: 50, rarity: 6, poolId: "sp_b", poolName: "池B", id: "UP_B", ts: 2020 }),
+      // 3000: 1 批十连双金 + 5 抽垫（截止 3000）
+      mk({ n: 51, rarity: 6, poolId: "sp_b", poolName: "池B", id: "UP_B", ts: 3000 }),
+      mk({ n: 52, rarity: 6, poolId: "sp_b", poolName: "池B", id: "STD_X", ts: 3000 }),
+      ...mkMany(53, 8, 4, { poolId: "sp_b", poolName: "池B", ts: 3000 }),
+      // 4000: 5 抽 5★/4★ 垫
+      mk({ n: 61, rarity: 5, poolId: "sp_b", poolName: "池B", id: "C5_MID", name: "五星甲", ts: 4000 }),
+      ...mkMany(62, 4, 4, { poolId: "sp_b", poolName: "池B", ts: 4000 }),
+      // 5000: 晚于窗口 to=4500 的 10 抽，不应计入 pending
+      ...mkMany(66, 10, 4, { poolId: "sp_b", poolName: "池B", ts: 5000 }),
+    ];
+    const pools = [pool("sp_b", ["UP_B"], "池B")];
+
+    // 窗口 [1500s, 4500s]（验证秒级时间戳 ts 归一化为毫秒）
+    const res = analyzeAccountInRange(
+      { accountKey: ACC_KEY, records, pools, rerunChar: [], rerunWeapon: [], now: 9999 },
+      { from: 1500 * 1000, to: 4500 * 1000 },
+    );
+    expect(res.groups).toHaveLength(1);
+    const g = res.groups[0]!;
+    expect(g.poolId).toBe("sp_b");
+    expect(g.total).toBe(35);
+    expect(g.count6).toBe(3);
+    expect(g.pending).toBe(13); // ts=3000 的 8 抽 + ts=4000 的 5 抽，不含 ts=5000 的 10 抽
+    expect(g.pendingSubHits5).toEqual([{ itemId: "C5_MID", itemName: "五星甲", count: 1 }]);
+    expect(g.hits[2]!.pity).toBe(50);
+    expect(g.hits[2]!.prevPoolDiff).toBe(30);
+    expect(res.overview.limited.total).toBe(35);
+    expect(res.overview.limited.badges).toEqual([{ id: "double_gold", label: "十连双金", count: 1 }]);
+    expect(res.global?.totalDraws).toBe(35);
+    expect(res.global?.firstRecordTs).toBe("2000");
+
+    // 空窗口：overview 与 global 同步归零
+    const empty = analyzeAccountInRange(
+      { accountKey: ACC_KEY, records, pools, rerunChar: [], rerunWeapon: [], now: 9999 },
+      { from: 9000 * 1000, to: 9999 * 1000 },
+    );
+    expect(empty.groups).toEqual([]);
+    expect(empty.overview.limited.total).toBe(0);
+    expect(empty.overview.limited.count6).toBe(0);
+    expect(empty.global?.totalDraws).toBe(0);
+    expect(empty.global?.firstRecordTs).toBeNull();
+
+    // parseRangeQuery 校验
+    expect(parseRangeQuery(new URLSearchParams())).toBeUndefined();
+    expect(parseRangeQuery(new URLSearchParams("from=100&to=200"))).toEqual({ from: 100, to: 200 });
+    expect(() => parseRangeQuery(new URLSearchParams("from=300&to=100"))).toThrow(RangeError);
+    expect(() => parseRangeQuery(new URLSearchParams("from=-1"))).toThrow(RangeError);
   });
 });

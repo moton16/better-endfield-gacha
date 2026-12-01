@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { DEFAULT_USER_PREFS, mergePrefs, normalizePrefs, PREFS_META_KEY, type UserPrefs } from "../prefs.js";
 import type { AccountRow, GachaRecord, PoolInfo, RecordType, RerunCount } from "../types.js";
 import type { GachaStoreLike, RecordQuery } from "./types.js";
 
@@ -319,6 +320,9 @@ export class GachaStore implements GachaStoreLike {
       this.db.prepare("DELETE FROM rerun_counts WHERE account_key = ?").run(accountKey);
       this.db.prepare("DELETE FROM account_prefs WHERE account_key = ?").run(accountKey);
       const accRes = this.db.prepare("DELETE FROM accounts WHERE account_key = ?").run(accountKey);
+      // 删号后失效的 lastAccountKey 置空（仅在已有偏好行时处理，不凭空创建）
+      const stored = this.readPrefsRow();
+      if (stored && stored.lastAccountKey === accountKey) this.writePrefs({ ...stored, lastAccountKey: "" });
       this.db.exec("COMMIT");
       return {
         deleted: Number(accRes.changes) > 0,
@@ -416,4 +420,39 @@ export class GachaStore implements GachaStoreLike {
       .run(accountKey, avatar, Date.now());
   }
   // ==== P1 END
+
+  // ==== P2 BEGIN
+  /** 读取界面偏好（`meta.ui_prefs`）；无记录/损坏时返回默认值 */
+  getPrefs(): UserPrefs {
+    return this.readPrefsRow() ?? { ...DEFAULT_USER_PREFS };
+  }
+
+  /** 合并增量并持久化，返回合并后的完整偏好 */
+  setPrefs(patch: Partial<UserPrefs>): UserPrefs {
+    const next = mergePrefs(this.getPrefs(), patch);
+    this.writePrefs(next);
+    return next;
+  }
+
+  private readPrefsRow(): UserPrefs | null {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = ?").get(PREFS_META_KEY) as
+      | { value: string }
+      | undefined;
+    if (!row) return null;
+    try {
+      return normalizePrefs(JSON.parse(row.value));
+    } catch {
+      return null;
+    }
+  }
+
+  private writePrefs(p: UserPrefs): void {
+    this.db
+      .prepare(
+        `INSERT INTO meta (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(PREFS_META_KEY, JSON.stringify(p));
+  }
+  // ==== P2 END
 }

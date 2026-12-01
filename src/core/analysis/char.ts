@@ -28,6 +28,11 @@ const SPECS: Record<string, Spec> = {
   [CHAR_BEGINNER]: { scope: "global", groupBy: "poolId", bigPity: "none" },
 };
 
+/** 角色记录所属分组键片段（rerun 按池名跨版本归并，其余按 poolId） */
+export function charGroupKey(poolType: string, r: { poolId: string; poolName: string }): string {
+  return SPECS[poolType]?.groupBy === "poolName" ? r.poolName || r.poolId : r.poolId;
+}
+
 /**
  * 分析单个角色卡池 feed（输入 records 须按时间旧 → 新排序）。
  */
@@ -63,7 +68,7 @@ export function analyzeCharFeed(
   >();
 
   for (const r of records.filter(isDraw)) {
-    const gkey = spec.groupBy === "poolName" ? r.poolName || r.poolId : r.poolId;
+    const gkey = charGroupKey(poolType, r);
     let g = groups.get(gkey);
     if (!g) {
       if (spec.scope === "perPool") {

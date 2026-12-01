@@ -1,4 +1,5 @@
 import { compareSeqId } from "../core/api/normalize.js";
+import { DEFAULT_USER_PREFS, mergePrefs, normalizePrefs, type UserPrefs } from "../core/prefs.js";
 import type { GachaStoreLike, RecordQuery } from "../core/storage/types.js";
 import type { AccountRow, GachaRecord, PoolInfo, RecordType, RerunCount } from "../core/types.js";
 
@@ -9,6 +10,8 @@ export interface MobileSnapshot {
   pools: PoolInfo[];
   rerunCounts: Array<{ accountKey: string; type: RecordType; counts: RerunCount[] }>;
   avatars: Array<{ accountKey: string; avatar: string }>;
+  /** 可选界面偏好（旧快照缺省时回退默认值；version 仍为 1） */
+  prefs?: UserPrefs;
 }
 
 function recordSort(a: GachaRecord, b: GachaRecord): number {
@@ -32,6 +35,7 @@ export class MobileStore implements GachaStoreLike {
   private pools = new Map<string, PoolInfo>();
   private rerunCounts = new Map<string, RerunCount[]>();
   private avatars = new Map<string, string>();
+  private prefs: UserPrefs | null = null;
 
   constructor(private readonly onPersist?: (snap: MobileSnapshot) => Promise<void> | void) {}
 
@@ -73,6 +77,7 @@ export class MobileStore implements GachaStoreLike {
       pools: this.getAllPools(),
       rerunCounts,
       avatars: [...this.avatars.entries()].map(([accountKey, avatar]) => ({ accountKey, avatar })),
+      ...(this.prefs ? { prefs: { ...this.prefs } } : {}),
     };
   }
 
@@ -86,6 +91,7 @@ export class MobileStore implements GachaStoreLike {
     this.pools.clear();
     this.rerunCounts.clear();
     this.avatars.clear();
+    this.prefs = null;
 
     for (const a of Array.isArray(snap.accounts) ? snap.accounts : []) {
       if (a && typeof a.accountKey === "string") {
@@ -120,6 +126,8 @@ export class MobileStore implements GachaStoreLike {
         this.avatars.set(av.accountKey, av.avatar);
       }
     }
+    // 旧版快照无 prefs 字段：缺省回退默认值（保持 version: 1 向后兼容）
+    this.prefs = snap.prefs === undefined ? null : normalizePrefs(snap.prefs);
   }
 
   upsertAccount(a: AccountRow): void {
@@ -155,7 +163,13 @@ export class MobileStore implements GachaStoreLike {
     const rerunChar = this.rerunCounts.delete(this.rerunKey(accountKey, "char"));
     const rerunWeapon = this.rerunCounts.delete(this.rerunKey(accountKey, "weapon"));
     const avatarDeleted = this.avatars.delete(accountKey);
-    if (existed || records > 0 || rerunChar || rerunWeapon || avatarDeleted) {
+    // 删号后失效的 lastAccountKey 置空（仅在已有偏好时处理）
+    let prefsChanged = false;
+    if (this.prefs && this.prefs.lastAccountKey === accountKey) {
+      this.prefs = { ...this.prefs, lastAccountKey: "" };
+      prefsChanged = true;
+    }
+    if (existed || records > 0 || rerunChar || rerunWeapon || avatarDeleted || prefsChanged) {
       this.schedulePersist();
     }
     return { deleted: existed, records };
@@ -295,5 +309,15 @@ export class MobileStore implements GachaStoreLike {
       this.avatars.set(accountKey, avatar);
     }
     this.schedulePersist();
+  }
+
+  getPrefs(): UserPrefs {
+    return this.prefs ? { ...this.prefs } : { ...DEFAULT_USER_PREFS };
+  }
+
+  setPrefs(patch: Partial<UserPrefs>): UserPrefs {
+    this.prefs = mergePrefs(this.getPrefs(), patch);
+    this.schedulePersist();
+    return { ...this.prefs };
   }
 }
