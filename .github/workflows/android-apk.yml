@@ -4,14 +4,6 @@ on:
   workflow_dispatch:
   push:
     tags: ["android-v*"]
-    paths:
-      - "android/**"
-      - "src/mobile/**"
-      - "src/web/**"
-      - "src/core/**"
-      - "vite.mobile.config.ts"
-      - "tsconfig.mobile.json"
-      - ".github/workflows/android-apk.yml"
 
 jobs:
   build-apk:
@@ -83,17 +75,29 @@ jobs:
           BEG_SIGNING_KEY_PASSWORD: ${{ steps.sign.outputs.key_password }}
         run: gradle assembleRelease --no-daemon
 
+      - name: Resolve version metadata
+        id: meta
+        run: |
+          APP_VER=$(node -p "require('./package.json').version")
+          echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF}" == refs/tags/android-v*-* ]]; then
+            echo "is_pre=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_pre=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Collect APK & SHA256
         run: |
           mkdir -p out-apk
+          APP_VER="${{ steps.meta.outputs.version }}"
           APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
-          APK_DST="out-apk/better-endfield-gacha-0.1.0-android.apk"
+          APK_DST="out-apk/better-endfield-gacha-${APP_VER}-android.apk"
           cp "$APK_SRC" "$APK_DST"
-          (cd out-apk && sha256sum "better-endfield-gacha-0.1.0-android.apk" > "better-endfield-gacha-0.1.0-android.apk.sha256")
+          (cd out-apk && sha256sum "better-endfield-gacha-${APP_VER}-android.apk" > "better-endfield-gacha-${APP_VER}-android.apk.sha256")
 
       - uses: actions/upload-artifact@v4
         with:
-          name: better-endfield-gacha-0.1.0-android-apk
+          name: better-endfield-gacha-${{ steps.meta.outputs.version }}-android-apk
           path: out-apk/*
           retention-days: 30
 
@@ -102,4 +106,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: out-apk/*
-          prerelease: ${{ contains(github.ref, '-') }}
+          prerelease: ${{ steps.meta.outputs.is_pre == 'true' }}

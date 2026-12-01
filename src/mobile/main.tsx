@@ -1,4 +1,5 @@
 import { render } from "preact";
+import { VERSION } from "../version.js";
 import { parseRepoSlug } from "../core/update/mirrors-pure.js";
 import { App } from "../web/App.js";
 import { setApiTransport } from "../web/api/client.js";
@@ -32,7 +33,7 @@ async function downloadTextFallback(opts: { filename: string; mime: string; text
   return true;
 }
 
-export const MOBILE_VERSION = "0.1.0";
+export const MOBILE_VERSION = VERSION;
 
 /** 非原生浏览器预览：逐张 `<a download>`（data URL 不经 CSP img-src 约束） */
 async function downloadImagesFallback(opts: { filenames: string[]; images: string[] }): Promise<boolean> {

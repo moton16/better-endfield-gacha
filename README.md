@@ -1,6 +1,6 @@
 # Better Endfield Gacha
 
-[![Version: 0.1.0](https://img.shields.io/badge/Version-0.1.0-blue.svg)](CHANGELOG.md)
+[![Version: 0.1.1](https://img.shields.io/badge/Version-0.1.1-blue.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/moton16/better-endfield-gacha/actions/workflows/ci.yml/badge.svg)](https://github.com/moton16/better-endfield-gacha/actions/workflows/ci.yml)
 [![Android APK](https://github.com/moton16/better-endfield-gacha/actions/workflows/android-apk.yml/badge.svg)](https://github.com/moton16/better-endfield-gacha/actions/workflows/android-apk.yml)
@@ -8,7 +8,7 @@
 > 《明日方舟：终末地》本地抽卡记录获取、持久化管理与保底分析工具。重点解决 **B 服** 拿不到抽卡链接的痛点，同时兼容官服与国际服；提供 Windows 桌面端、命令行便携版、Android 手机端与跨平台源码运行方式，数据全程只保存在你的本机设备。
 
 > [!NOTE]
-> 当前最新正式版本为 **`0.1.0`**：覆盖 **Windows 桌面版（安装版 / 桌面便携包）**、**Windows 命令行便携版**、**Android 手机端（仅路线 B）** 与 **跨平台源码模式**；支持双路线同步（游戏缓存热读复用 + 森空岛扫码 / 应用内网页登录）、六级欧非评分、武器水位进度条与角色池武库配额产出、独立免费十连统计、当前角色删除与同名账号消歧、多镜像检查更新、免重装热补新图与卡池 UP 规则，以及空库导入与一键合并恢复。
+> 当前最新正式版本为 **`0.1.1`**：覆盖 **Windows 桌面版（安装版 / 桌面便携包）**、**Windows 命令行便携版**、**Android 手机端（仅路线 B）** 与 **跨平台源码模式**；支持双路线同步（游戏缓存热读复用 + 森空岛扫码 / 应用内网页登录）、六级欧非评分、武器水位进度条与角色池武库配额产出、独立免费十连统计、所见即所得长图/组图导出（含时间窗口重算）、偏好跨重启记忆、当前角色删除与同名账号消歧、多镜像检查更新、免重装热补新图与卡池 UP 规则，以及空库导入与一键合并恢复。
 
 ---
 

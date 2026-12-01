@@ -606,7 +606,7 @@ export async function mockFetch<T>(
 
   if (pathname === "/api/update/info" && method === "GET") {
     return {
-      version: "0.1.0",
+      version: "0.1.1",
       runtime: {
         mode: "tauri-portable",
         modeLabel: "Windows 桌面便携版",
@@ -637,7 +637,7 @@ export async function mockFetch<T>(
 
   if (pathname === "/api/update/check" && method === "POST") {
     return {
-      currentVersion: "0.1.0",
+      currentVersion: "0.1.1",
       latestVersion: "0.2.0",
       tagName: "v0.2.0",
       hasUpdate: true,

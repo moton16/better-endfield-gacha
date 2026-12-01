@@ -1,6 +1,6 @@
 [package]
 name = "better-endfield-gacha"
-version = "0.1.0"
+version = "0.1.1"
 description = "Better Endfield Gacha Desktop Shell"
 authors = ["Better Endfield Gacha Contributors"]
 license = "MIT"

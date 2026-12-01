@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.betterendfieldgacha"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
     }
 
     val signStoreFile = System.getenv("BEG_SIGNING_STORE_FILE")?.takeIf { it.isNotBlank() }
